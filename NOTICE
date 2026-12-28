@@ -1,0 +1,29 @@
+Vora
+Copyright (C) 2026 Grayson Lin
+
+Vora is built on open-source work. This file lists the main projects
+it stands on; each remains under its own license.
+
+- spektrafilm by Andrea Volpato and contributors
+  Spectral film simulation engine and film/paper profiles.
+  Code: GPL-3.0. Profiles and LUTs: CC BY-SA 4.0.
+  https://github.com/andreavolpato/spektrafilm
+
+- Spektrafilm for Android (upstream Android implementation)
+  GPL-3.0.
+  https://github.com/thetechgeekko/Spektrafilm-android
+
+- LibRaw
+  RAW decoding. Dual-licensed LGPL-2.1 / CDDL-1.0.
+  https://www.libraw.org
+
+- AndroidX, Jetpack Compose, CameraX (Google)
+  Apache License 2.0.
+  https://developer.android.com/jetpack
+
+- Kotlin (JetBrains)
+  Apache License 2.0.
+  https://kotlinlang.org
+
+Vora itself is released under GPL-3.0; see LICENSE.
+A full dependency list with versions lives in the Gradle build files.
