@@ -1,191 +1,42 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" width="880" alt="Spektrafilm 1.0 for Android. Shoot digital, develop it on film. A film strip shows one photo as a negative, in the enlarger, as a print and as the final scan.">
-</picture>
+# Vora
 
-<br>
+**一台装进口袋的暗房 · A darkroom in your pocket**
 
-[![Download the APK](https://img.shields.io/badge/Download_APK-v1.0-f2a64a?style=for-the-badge&logo=android&logoColor=1d140a&labelColor=f2a64a&color=1d140a)](https://github.com/thetechgeekko/Spektrafilm-android/releases/latest)
+安卓胶片相机：按下快门抓 RAW，在本机走完一遍显影，拍完即出片。
 
-[![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-f2a64a?labelColor=3a3129)](docs/getting-started.md)
+[![Download APK](https://img.shields.io/badge/Download_APK-v1.0.0-f2a64a?style=for-the-badge&logo=android&logoColor=1d140a&labelColor=f2a64a&color=1d140a)](https://github.com/xizhelin604/Vora/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-f2a64a?labelColor=3a3129)](LICENSE)
-[![Engine](https://img.shields.io/badge/engine-native_C%2B%2B_%C2%B7_Vulkan-f2a64a?labelColor=3a3129)](docs/how-it-works.md)
-[![Languages](https://img.shields.io/badge/languages-8-f2a64a?labelColor=3a3129)](docs/faq.md#which-languages-does-the-app-speak)
-
-<sub>Film modeling powered by [spektrafilm](https://github.com/andreavolpato/spektrafilm).
-Free and open source. No account, no ads, no tracking.</sub>
 
 </div>
 
-## See it
+## 这是什么
 
-<table>
-  <tr>
-    <td align="center" width="25%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/looks-dark.jpg">
-        <img src="docs/images/looks-light.jpg" width="200" alt="Looks tab: a strip of film stocks rendered on a RAW photo of a brick building, with Kodak Portra 400 selected">
-      </picture>
-      <br><sub><b>Looks</b><br>Pick a film, then a paper</sub>
-    </td>
-    <td align="center" width="25%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/edit-dark.jpg">
-        <img src="docs/images/edit-light.jpg" width="200" alt="Edit tab: the Light section with camera exposure and the tone curve">
-      </picture>
-      <br><sub><b>Edit</b><br>Light, color, film, print, effects</sub>
-    </td>
-    <td align="center" width="25%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/crop-dark.jpg">
-        <img src="docs/images/crop-light.jpg" width="200" alt="Crop tab: straighten ruler, aspect ratios and rotate">
-      </picture>
-      <br><sub><b>Crop</b><br>Straighten, ratios, rotate</sub>
-    </td>
-    <td align="center" width="25%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/masks-dark.jpg">
-        <img src="docs/images/masks-light.jpg" width="200" alt="Masks tab: add a radial, gradient or AI skin mask">
-      </picture>
-      <br><sub><b>Masks</b><br>Radial, gradient and AI skin</sub>
-    </td>
-  </tr>
-</table>
+Vora 不是套滤镜的修图工具，而是一台完整的胶片相机。取景时就能看到胶片的色彩走向——60fps GLES 实时 LUT 预览配 2D 氛围盘；按下快门抓 RAW，在本机走完全光谱显影，约 0.87 秒出片。
 
-<sub>Real screens from a phone, editing a RAW file. They follow your GitHub light or dark theme.</sub>
+设备支持 RAW/DNG 时走全显影管线，不支持的机型自动走 JPG 管线，面向所有安卓手机，开发与实测机型为 vivo X100 Pro。
 
-## What it does
+## 核心能力
 
-<table>
-  <tr>
-    <td width="33%" valign="top">
-      <h3>Real film stocks</h3>
-      Portra, Ektar, Gold, Vision3, Velvia, Provia, Kodachrome, Tri-X, HP5 and more: 25 films and
-      9 papers and print stocks, each simulated from measured spectral data. Any colour film prints on any paper.
-    </td>
-    <td width="33%" valign="top">
-      <h3>Six looks to start</h3>
-      The app ships 6 built-in presets: Portra 400, Gold 200, Ektar 100, CineStill 800T,
-      Kodachrome 64 and Tri-X 400. Tap one, set the amount, then save your own presets and share them as files.
-    </td>
-    <td width="33%" valign="top">
-      <h3>A full editor</h3>
-      Exposure, highlights and shadows, white balance, tone curves, grain, halation, diffusion
-      filters, enlarger filtration, paper grade, date stamp, history and versions.
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top">
-      <h3>Local masks</h3>
-      Radial, gradient and color-range masks, plus a skin mask that finds people on the phone.
-      Your photo is never uploaded.
-    </td>
-    <td width="33%" valign="top">
-      <h3>RAW in, originals safe</h3>
-      RAW and DNG decode through LibRaw. Edits live in a small sidecar keyed to the photo, so the
-      original file is never changed.
-    </td>
-    <td width="33%" valign="top">
-      <h3>Real export</h3>
-      JPEG, PNG 8/16 and TIFF 16/32-bit float in six color spaces with ICC tags, print
-      borders and film-strip frames, and your look as a <code>.cube</code> or CLF 3D LUT. Ultra HDR is experimental.
-    </td>
-  </tr>
-</table>
+- **拍摄与实时取景**：实时 LUT 预览、2D 氛围盘与微调，拍前看到胶片色彩走向
+- **多套内置胶片**：Clear、Alpine、Negative、Mono 等内置胶片与自定义预设联动，相机选卷栏可读取/切换，EV 拨盘叠加调节
+- **焦段与格式**：15mm / 23mm / 100mm 焦段切换，RAW | 画幅/格式切换，音量键快门，网格/水平仪与对焦交互
+- **横竖屏自适应**：横屏切三栏暗房布局，取景框不被控件挤扁
+- **非破坏性底片**：每张底片带独立 Sidecar 记录，调色与底片分开存；删掉自定义预设，老底片照样回看、微调、导出
+- **专业编辑页**：对比度、白平衡、2D 色轮、成色剂、颗粒、光晕、印放、扫描、输出等完整调参，160ms 长按锁定防误触
+- **观片台与导出**：多选底片，带相纸框导出，从拍摄到出片都在这一台「暗房」里完成
 
-## How it works
+## 下载
 
-Most film filters are a color LUT that pushes your pixels toward a mood. Spektrafilm runs the
-darkroom process itself, the way light and chemistry would:
+到 [Releases](https://github.com/xizhelin604/Vora/releases/latest) 下载最新 APK。附 SHA256SUMS 校验文件，可验证下载完整性。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chain-dark.png">
-  <img src="docs/images/chain-light.png" width="880" alt="The four stages: Negative, where each pixel becomes a spectrum and exposes the film; Enlarger, where the negative is projected through yellow, magenta and cyan filters; Print, where light lands on a virtual paper; Scan, where the print is scanned into your export color space.">
-</picture>
+## 名字由来
 
-The engine is a C++ port of Andrea Volpato's [spektrafilm](https://github.com/andreavolpato/spektrafilm).
-Every stage was checked against the original Python engine and holds to oracle tolerance
-(`max_abs ≤ 1e-4`, `rms ≤ 1e-5`). The app renders on the GPU and checks itself against the CPU
-engine on each device. [Read more about the pipeline and its accuracy.](docs/how-it-works.md)
+Vora 从 Silvora 砍短而来：silver 的银盐，加 ora 的光。
 
-## Films and papers
+## 致谢与许可
 
-| Type | Stocks |
-|---|---|
-| **Color negative** | Portra 160 · Portra 400 · Portra 800 (+ push 1, push 2) · Ektar 100 · Gold 200 · UltraMax 400 · Pro 400H · C200 · X-Tra 400 · CineStill 800T |
-| **Cinema** | Vision3 50D · 250D · 200T · 500T · Verita 200D |
-| **Slide** | Velvia 100 · Provia 100F · Ektachrome 100 · Kodachrome 64 |
-| **Black and white** | Tri-X 400 · HP5 Plus 400 · T-Max 100 · Neopan Acros 100 II |
-| **Papers** | Portra Endura · Endura Premier · Supra Endura · Ultra Endura · Ektacolor Edge · Crystal Archive Type II · Multigrade IV RC · Vision 2383 · Vision Premier 2393 |
+胶片建模基于 [spektrafilm](https://github.com/andreavolpato/spektrafilm) 的方法与数据，安卓实现参考 Spektrafilm for Android。感谢 Andrea Volpato 与 Aedan Diez。
 
-What each one is good for, and which paper to pair it with, is in
-[Films and papers](docs/films-and-papers.md).
-
-## Install
-
-1. Download the APK from the [latest release](https://github.com/thetechgeekko/Spektrafilm-android/releases/latest).
-2. Open it. Android asks once to allow installs from your browser or file manager.
-3. Pick a photo and tap a look. New versions arrive inside the app.
-
-Android 7.0 or later on arm64, 32-bit ARM or x86_64. [Step-by-step install guide.](docs/getting-started.md)
-
-## Documentation
-
-| Guide | What's in it |
-|---|---|
-| [Getting started](docs/getting-started.md) | Install, the Library, your first edit, updates |
-| [Editing guide](docs/editing.md) | Looks, Edit, Crop and Masks, tab by tab |
-| [Films and papers](docs/films-and-papers.md) | Every stock, what it's for, how to pair it |
-| [Exporting](docs/exporting.md) | Formats, color spaces, frames, LUTs, large images |
-| [How it works](docs/how-it-works.md) | The spectral pipeline and how accuracy is checked |
-| [FAQ](docs/faq.md) | Common questions, privacy and reporting a bug |
-
-Building the app or changing the engine? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and
-the [maintainer docs](docs/README.md#for-maintainers) (the authority order is in
-[`docs/EXECUTION_INDEX.md`](docs/EXECUTION_INDEX.md)).
-
-## Credits
-
-- **[Spektrafilm for Android](https://github.com/thetechgeekko/Spektrafilm-android)** by **Akshay** —
-  upstream Android application engineering that Vora builds upon.
-- **[spektrafilm](https://github.com/andreavolpato/spektrafilm)** by **Andrea Volpato** is the
-  engine this app ports. The spectral science, film profiles and LUTs are his work. If the app is
-  useful to you, please star spektrafilm and read his write-up on
-  [discuss.pixls.us](https://discuss.pixls.us/t/spectral-film-simulations-from-scratch/48209).
-- **[Haze](https://github.com/chrisbanes/haze)** for Compose liquid-glass blur effects.
-- **[colour-science](https://www.colour-science.org/)** for the colour matching functions,
-  illuminants and transforms that define what "correct" means here.
-- **[LibRaw](https://www.libraw.org/)** for on-device RAW and DNG decoding.
-- The **[pixls.us](https://pixls.us)** community.
-
-## Author
-
-**Grayson Lin** (Vora).
-
-## License
-
-GPL-3.0. See [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md). Because this is a derivative of the
-GPLv3 spektrafilm engine, the whole app is GPLv3. Please keep it open.
-
-### Using this code in your own app
-
-You are welcome to, including commercially. Two obligations come with it.
-
-**1. GPLv3.** A work based on this one is GPLv3 too, and you must offer your users the
-corresponding source. Shipping it inside a closed-source app is not permitted.
-
-**2. Attribution (a required notice under [GPLv3 §7(b)](NOTICE.md)).** Display this in your
-about / credits / licences screen, or your store listing, with both links clickable where the
-medium allows:
-
-> **Spektrafilm for Android** by **Akshay Sharma** —
-> <https://github.com/thetechgeekko/Spektrafilm-android>
->
-> Film modeling powered by **spektrafilm** (Andrea Volpato) —
-> <https://github.com/andreavolpato/spektrafilm>
-
-Both lines, please. The film-simulation engine is a port of Andrea Volpato's spektrafilm, so
-crediting this port while dropping the upstream engine would misrepresent whose work you are
-shipping. The full term is in [`NOTICE.md`](NOTICE.md).
+本项目以 GPL-3.0 开源，详见 [LICENSE](LICENSE) 与 NOTICE。免费、无账号、无广告、无追踪。
