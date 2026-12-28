@@ -182,3 +182,60 @@ upstream filenames for traceability. See `engine/spektra-core/src/main/assets/sp
 - **`icc/saucecontrol/` — Compact ICC Profiles** by Clinton Ingram. Licensed under the **MIT
   License**. Upstream: https://github.com/saucecontrol/Compact-ICC-Profiles — license text:
   `icc/saucecontrol/LICENSE-MIT`.
+
+## Android runtime libraries (Gradle dependencies)
+
+The release APK links the following open-source libraries, unmodified, from Google Maven /
+Maven Central. Versions are the resolved `releaseRuntimeClasspath` in `app/gradle.lockfile`;
+each licence was read from the artifact's published POM. The Apache-2.0 text is in
+`LICENSES/Apache-2.0.txt`. The full per-artifact inventory is `docs/THIRD_PARTY.md`.
+
+| Component | Version | License | Source |
+|---|---|---|---|
+| AndroidX (activity, annotation, collection, core, datastore, exifinterface, lifecycle, navigation3, window, profileinstaller, savedstate, tracing, ...) | see lockfile | Apache-2.0 (the bundled `datastore-preferences-external-protobuf` is BSD-3-Clause) | https://developer.android.com/jetpack/androidx / https://android.googlesource.com/platform/frameworks/support |
+| Jetpack Compose (BOM 2026.09.00; ui, foundation, runtime, animation, material3 1.5.0-rc01, material3-adaptive 1.3.0) and JetBrains Compose multiplatform artifacts 1.12.2 | 1.12.1 / 1.12.2 | Apache-2.0 | https://github.com/JetBrains/compose-multiplatform / https://developer.android.com/jetpack/compose |
+| Kotlin standard library | 2.4.21 | Apache-2.0 | https://github.com/JetBrains/kotlin |
+| kotlinx.coroutines (core, android, guava) | 1.9.0 | Apache-2.0 | https://github.com/Kotlin/kotlinx.coroutines |
+| kotlinx.serialization (core) | 1.7.3 | Apache-2.0 | https://github.com/Kotlin/kotlinx.serialization |
+| kotlinx.atomicfu | 0.28.0 | Apache-2.0 | https://github.com/Kotlin/kotlinx-atomicfu |
+| JetBrains annotations | 23.0.0 | Apache-2.0 | https://github.com/JetBrains/java-annotations |
+| Okio | 3.17.0 | Apache-2.0 | https://github.com/square/okio |
+| Haze / Haze Glass (Chris Banes) | 2.2.0 | Apache-2.0 | https://github.com/chrisbanes/haze |
+| LiteRT (Google AI Edge) | 2.3.0 | Apache-2.0 | https://github.com/google-ai-edge/LiteRT |
+| Guava (Android flavour) and failureaccess | 33.5.0-android / 1.0.3 | Apache-2.0 | https://github.com/google/guava |
+| Error Prone annotations | 2.41.0 | Apache-2.0 | https://github.com/google/error-prone |
+| J2ObjC annotations | 3.1 | Apache-2.0 | https://github.com/google/j2objc |
+| JSpecify | 1.0.0 | Apache-2.0 | https://github.com/jspecify/jspecify |
+
+Google Play services / Play Core, which LiteRT can pull in transitively, are excluded from the
+APK (`app/build.gradle.kts`).
+
+## Native runtime libraries shipped in the APK
+
+- **zlib** (system `libz.so` from the Android platform; used by `libsfpng.so`, `libsftiff.so`
+  and LibRaw). zlib License. https://zlib.net — not redistributed; linked as an OS library.
+- **LLVM libc++** (`libc++_shared.so`, copied from the Android NDK r28.2 into the APK because
+  `ANDROID_STL=c++_shared`). Apache License 2.0 with LLVM Exceptions.
+  https://libcxx.llvm.org / https://github.com/llvm/llvm-project
+- **Vulkan** loader and headers are provided by the Android platform / NDK sysroot (Apache-2.0);
+  nothing from the Khronos repositories is vendored into this source tree. The checked-in
+  `*_spv.h` SPIR-V arrays are compiled from this project's own `.comp` shaders (and the
+  adapted spektrafilm OFX shader listed above).
+- **libjpeg-turbo 3.1.4** licence texts (`LICENSE.md`, `README.ijg`) are bundled in the APK at
+  `assets/third_party/libjpeg-turbo/`.
+
+## Optional build-time dependencies (disabled in release builds)
+
+- **Google Highway 1.4.0** — SIMD kernels, `SPK_ENABLE_HIGHWAY` (default OFF). Apache-2.0 OR
+  BSD-3-Clause. Fetched from the SHA-256-pinned release asset only when enabled; never part of
+  the shipped binary. https://github.com/google/highway
+- **Intel oneTBB** — optional parallel backend, `SPK_USE_TBB` (default OFF). Apache-2.0.
+  Not fetched or linked by default. https://github.com/uxlfoundation/oneTBB
+
+## Build, test and tooling (not shipped)
+
+Gradle 9.6.1 wrapper (Apache-2.0, https://gradle.org), Android Gradle Plugin 9.5.0 and Android
+SDK/NDK (Apache-2.0 / Android SDK License), JUnit 4.13.2 (EPL-1.0), Hamcrest 1.3 (BSD-3-Clause),
+Robolectric 4.17 (MIT), `org.json:json` 20231013 (Public Domain), AndroidX Test, UiAutomator,
+Macrobenchmark and the Compose UI-test / Screenshot-validation artifacts (Apache-2.0). These are
+used only to build and test; none is packaged in the release APK. See `docs/THIRD_PARTY.md`.
