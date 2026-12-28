@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Grain for Android. GPLv3. Adaptive-icon background color sampled from Grain mark. -->
+<resources>
+    <color name="ic_launcher_background">#2B201F</color>
+</resources>

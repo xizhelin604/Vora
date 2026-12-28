@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spektrafilm for Android — Simplified Chinese camera strings. GPLv3. -->
+<resources>
+    <string name="camera_action_open">胶片相机</string>
+    <string name="camera_title">Vora 相机</string>
+    <string name="camera_permission_title">需要相机权限</string>
+    <string name="camera_permission_body">授予相机权限后即可使用多焦段 RAW 抓拍与 Vora 实时 3D LUT 取景。</string>
+    <string name="camera_permission_grant">授予相机权限</string>
+    <string name="camera_shutter">快门拍照</string>
+    <string name="camera_switch_facing">切换前后镜头</string>
+    <string name="camera_toggle_grid">九宫格参考线</string>
+    <string name="camera_toggle_lut">实时胶片 LUT 预览</string>
+    <string name="camera_toggle_gallery_save">成片自动存入相册</string>
+    <string name="camera_flash_off">闪光灯关</string>
+    <string name="camera_flash_auto">闪光灯自动</string>
+    <string name="camera_flash_on">闪光灯开</string>
+    <string name="camera_badge_raw">RAW</string>
+    <string name="camera_badge_jpg">JPG</string>
+    <string name="camera_ev_label">EV</string>
+    <string name="camera_peek_original">原图</string>
+    <string name="camera_lut_baking">正在烘焙 Vora 取景 LUT…</string>
+    <string name="camera_develop_done">显影完成 · %1$.2fs</string>
+    <string name="camera_develop_queue_count">%1$s (%2$d)</string>
+    <string name="camera_review_title">显影成片</string>
+    <string name="camera_review_open_editor">进入暗房精修</string>
+    <string name="camera_review_close">关闭</string>
+    <string name="camera_review_developing">胶片后台显影中…</string>
+    <string name="camera_no_camera">未检测到可用摄像头。</string>
+    <string name="camera_reconnecting">正在重连相机 (%1$d/%2$d)…</string>
+    <string name="camera_tap_to_retry">轻点重试</string>
+    <string name="camera_error_busy">相机正被占用</string>
+    <string name="camera_error_hardware">相机连接中断</string>
+    <string name="camera_format_raw_unsupported_hint">当前镜头不支持 RAW，已自动切换为 JPG</string>
+    <string name="camera_format_toggle_desc">切换 RAW / JPG 拍摄格式</string>
+    <string name="camera_aspect_toggle_desc">切换画幅比例</string>
+</resources>

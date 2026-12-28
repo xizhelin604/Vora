@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spektrafilm for Android — camera strings. GPLv3. -->
+<resources>
+    <string name="camera_action_open">Camera</string>
+    <string name="camera_title">Vora Camera</string>
+    <string name="camera_permission_title">Camera access needed</string>
+    <string name="camera_permission_body">Allow camera access to shoot RAW DNG and live 3D LUT film previews with Vora.</string>
+    <string name="camera_permission_grant">Allow camera</string>
+    <string name="camera_shutter">Take photo</string>
+    <string name="camera_switch_facing">Switch camera</string>
+    <string name="camera_toggle_grid">Composition grid</string>
+    <string name="camera_toggle_lut">Live film LUT preview</string>
+    <string name="camera_toggle_gallery_save">Auto-save to gallery</string>
+    <string name="camera_flash_off">Flash off</string>
+    <string name="camera_flash_auto">Flash auto</string>
+    <string name="camera_flash_on">Flash on</string>
+    <string name="camera_badge_raw">RAW</string>
+    <string name="camera_badge_jpg">JPG</string>
+    <string name="camera_ev_label">EV</string>
+    <string name="camera_peek_original">Orig</string>
+    <string name="camera_lut_baking">Preparing Vora LUT…</string>
+    <string name="camera_develop_done">Developed · %1$.2fs</string>
+    <string name="camera_develop_queue_count">%1$s (%2$d)</string>
+    <string name="camera_review_title">Developed Frame</string>
+    <string name="camera_review_open_editor">Edit in Darkroom</string>
+    <string name="camera_review_close">Close</string>
+    <string name="camera_review_developing">Developing film negative…</string>
+    <string name="camera_no_camera">No usable camera found on this device.</string>
+    <string name="camera_reconnecting">Reconnecting camera (%1$d/%2$d)…</string>
+    <string name="camera_tap_to_retry">Tap to retry</string>
+    <string name="camera_error_busy">Camera is temporarily busy</string>
+    <string name="camera_error_hardware">Camera connection interrupted</string>
+    <string name="camera_format_raw_unsupported_hint">This lens does not support RAW, switched to JPG</string>
+    <string name="camera_format_toggle_desc">Toggle RAW or JPG capture format</string>
+    <string name="camera_aspect_toggle_desc">Cycle aspect ratio</string>
+</resources>

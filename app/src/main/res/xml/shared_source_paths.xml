@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Private working copies of photos that arrived by a share / "Open with" intent with only a
+     temporary read grant (#508). Served by a NON-exported FileProvider so the editor can keep
+     addressing them as content:// sources; nothing outside the app can open them. -->
+<paths>
+    <files-path name="shared" path="shared-sources/" />
+    <!-- Private copies of photos shared in several at once, kept for the Imported album. -->
+    <files-path name="imported" path="imported/" />
+    <!-- Original RAW DNG / JPEG frames captured by the in-app Grain camera. -->
+    <files-path name="captured" path="captured/" />
+    <!-- Private copies of externally imported photos when a provider refuses persistable grants. -->
+    <files-path name="lumi_imported" path="lumi_imported/" />
+</paths>
