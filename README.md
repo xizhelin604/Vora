@@ -15,8 +15,6 @@
 
 ![雪山队伍](docs/assets/single1.jpg)
 
-![更多样片](docs/assets/samples.jpg)
-
 ## 这是什么
 
 Vora 不是套滤镜的修图工具，而是一台完整的胶片相机。取景时就能看到胶片的色彩走向——60fps GLES 实时 LUT 预览配 2D 氛围盘；按下快门抓 RAW，在本机走完全光谱显影，约 0.87 秒出片。
