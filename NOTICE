@@ -9,7 +9,7 @@ it stands on; each remains under its own license.
   Code: GPL-3.0. Profiles and LUTs: CC BY-SA 4.0.
   https://github.com/andreavolpato/spektrafilm
 
-- Spektrafilm for Android (upstream Android implementation)
+- Spektrafilm for Android by Akshay (upstream Android implementation)
   GPL-3.0.
   https://github.com/thetechgeekko/Spektrafilm-android
 
@@ -24,6 +24,17 @@ it stands on; each remains under its own license.
 - Kotlin (JetBrains)
   Apache License 2.0.
   https://kotlinlang.org
+
+- Haze (Chris Banes)
+  Compose liquid-glass blur components. Apache License 2.0.
+  https://github.com/chrisbanes/haze
+
+- colour-science
+  Colour calculations. BSD 3-Clause License.
+  https://www.colour-science.org
+
+- pixls.us open photography community
+  https://pixls.us
 
 Vora itself is released under GPL-3.0; see LICENSE.
 A full dependency list with versions lives in the Gradle build files.
