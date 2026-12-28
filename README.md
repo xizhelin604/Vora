@@ -13,7 +13,7 @@
 
 </div>
 
-![Vora 样片](docs/assets/hero.jpg)
+![雪山队伍](docs/assets/single1.jpg)
 
 ![更多样片](docs/assets/samples.jpg)
 
@@ -22,6 +22,8 @@
 Vora 不是套滤镜的修图工具，而是一台完整的胶片相机。取景时就能看到胶片的色彩走向——60fps GLES 实时 LUT 预览配 2D 氛围盘；按下快门抓 RAW，在本机走完全光谱显影，约 0.87 秒出片。
 
 设备支持 RAW/DNG 时走全显影管线，不支持的机型自动走 JPG 管线，面向所有安卓手机。
+
+![样片墙](docs/assets/wall.jpg)
 
 ## 核心能力
 
@@ -37,9 +39,13 @@ Vora 不是套滤镜的修图工具，而是一台完整的胶片相机。取景
 
 ![专业编辑页](docs/assets/editor.jpg)
 
+![山谷](docs/assets/single2.jpg)
+
 ## 下载
 
 到 [Releases](https://github.com/xizhelin604/Vora/releases/latest) 下载最新 APK。附 SHA256SUMS 校验文件，可验证下载完整性。
+
+![雪峰](docs/assets/single3.jpg)
 
 ## 名字由来
 
