@@ -37,6 +37,6 @@ Vora 从 Silvora 砍短而来：silver 的银盐，加 ora 的光。
 
 ## 致谢与许可
 
-胶片建模基于 [spektrafilm](https://github.com/andreavolpato/spektrafilm) 的方法与数据，安卓实现参考 Spektrafilm for Android。感谢 Andrea Volpato 与 Aedan Diez。
+上游原版 Android 工程由 Akshay（Spektrafilm for Android）构建；胶片建模由 [spektrafilm](https://github.com/andreavolpato/spektrafilm)（Andrea Volpato）提供；Compose 液态玻璃模糊组件来自 Haze；色彩计算来自 colour-science；RAW 解码使用 LibRaw；感谢 pixls.us 开放摄影社区。
 
-本项目以 GPL-3.0 开源，详见 [LICENSE](LICENSE) 与 NOTICE。免费、无账号、无广告、无追踪。
+本项目以 GPL-3.0 开源，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。免费、无账号、无广告、无追踪。
