@@ -2,6 +2,8 @@
 
 # Vora
 
+<p align="center"><img src="docs/assets/icon.png" width="120" alt="Vora icon"></p>
+
 **一台装进口袋的暗房 · A darkroom in your pocket**
 
 安卓胶片相机：按下快门抓 RAW，在本机走完一遍显影，拍完即出片。
@@ -10,6 +12,8 @@
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-f2a64a?labelColor=3a3129)](LICENSE)
 
 </div>
+
+![Vora 样片](docs/assets/samples.jpg)
 
 ## 这是什么
 
@@ -26,6 +30,8 @@ Vora 不是套滤镜的修图工具，而是一台完整的胶片相机。取景
 - **非破坏性底片**：每张底片带独立 Sidecar 记录，调色与底片分开存；删掉自定义预设，老底片照样回看、微调、导出
 - **专业编辑页**：对比度、白平衡、2D 色轮、成色剂、颗粒、光晕、印放、扫描、输出等完整调参，160ms 长按锁定防误触
 - **观片台与导出**：多选底片，带相纸框导出，从拍摄到出片都在这一台「暗房」里完成
+
+![专业编辑页](docs/assets/editor.jpg)
 
 ## 下载
 
