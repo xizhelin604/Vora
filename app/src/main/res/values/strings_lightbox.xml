@@ -126,4 +126,8 @@
     <string name="watermark_d1_crop_6x6">6×6</string>
     <string name="watermark_d1_crop_6x7">6×7</string>
     <string name="watermark_d1_crop_note">Center-crops on export only; your lightbox negative stays untouched.</string>
+    <string name="watermark_section_title">Paper Frame &amp; Watermark</string>
+    <string name="watermark_picker_change">Customize</string>
+    <string name="watermark_picker_done">Done</string>
+    <string name="watermark_fields_count">%1$d fields active</string>
 </resources>

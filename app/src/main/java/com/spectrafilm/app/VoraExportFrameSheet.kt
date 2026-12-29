@@ -82,6 +82,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spectrafilm.app.camera.CaptureFilmRoll
@@ -325,9 +326,9 @@ internal fun VoraExportFrameSheet(
     onConfirmExport: (WatermarkConfig) -> Unit,
     onDismiss: () -> Unit,
     inSheet: Boolean = true,
+    confirmLabelOverride: String? = null,
 ) {
     val context = LocalContext.current
-    val resources = LocalResources.current
     val isBatch = batchCount > 1
     val framelessFormat = exportFormat.isHighBitDepth() || exportFormat == ExportFormat.SCENE_LINEAR_TIFF
     val effectiveConfig = if (framelessFormat) WatermarkConfig.NONE else config
@@ -419,206 +420,15 @@ internal fun VoraExportFrameSheet(
                     .padding(bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                if (framelessFormat) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = SpektraBrand.cameraRawBadgeBg,
-                        border = BorderStroke(0.75.dp, SpektraBrand.cameraAccentAmber.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.tool_export_border_high_bit_note),
-                            color = SpektraBrand.cameraAccentAmber,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        )
-                    }
-                }
-
-                // Quick "No Watermark" option pill row
-                ProvideGrainHudDensity {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .selectableGroup(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        val noneSelected = config.isNone
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (noneSelected) SpektraBrand.cameraRawBadgeBg else SpektraBrand.lightboxSurface,
-                            border = BorderStroke(
-                                width = if (noneSelected) 1.dp else 0.75.dp,
-                                color = if (noneSelected) SpektraBrand.cameraAccentAmber else SpektraBrand.lightboxBorder,
-                            ),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .selectable(
-                                    selected = noneSelected,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        GrainHaptics.detentTick(context)
-                                        onConfigChange(config.withTemplate(WatermarkTemplateId.NONE))
-                                    },
-                                )
-                                .testTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}${WatermarkTemplateId.NONE.name}"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.watermark_style_none),
-                                    color = if (noneSelected) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.82f),
-                                    fontSize = 12.sp,
-                                    fontWeight = if (noneSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                )
-                                if (noneSelected) {
-                                    Text(
-                                        text = stringResource(R.string.watermark_badge_in_use),
-                                        color = SpektraBrand.onCanvasSelected,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(SpektraBrand.cameraAccentAmber)
-                                            .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Five grouped template categories (9 styles total)
-                WatermarkCategory.entries.forEach { category ->
-                    val templates = remember(category) { WatermarkTemplateId.byCategory(category) }
-                    WatermarkCategoryGroupSection(
-                        category = category,
-                        templates = templates,
-                        selectedTemplate = config.templateId,
-                        baseConfig = config,
-                        sharedSource = sharedSource,
-                        previewBitmap = previewBitmap,
-                        metadata = photoMetadata,
-                        onSelectTemplate = { tpl ->
-                            GrainHaptics.detentTick(context)
-                            onConfigChange(config.withTemplate(tpl))
-                        },
-                    )
-                }
-
-                // Multi-select field chips (when a watermark style is active)
-                if (!config.isNone) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DarkroomSectionHeading(stringResource(R.string.watermark_section_fields))
-                        ProvideGrainHudDensity {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
-                            ) {
-                                WatermarkField.entries.forEach { field ->
-                                    val checked = config.isEnabled(field)
-                                    val omitted = field in omittedFields
-                                    val paletteInactive = field == WatermarkField.PALETTE && !config.templateId.usesPalette
-                                    WatermarkFieldChip(
-                                        field = field,
-                                        checked = checked,
-                                        omitted = omitted,
-                                        paletteInactive = paletteInactive,
-                                        onToggle = {
-                                            GrainHaptics.detentTick(context)
-                                            onConfigChange(config.toggleField(field))
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        if (omittedFields.isNotEmpty()) {
-                            val omittedNames = omittedFields.joinToString("、") { field ->
-                                resources.getString(field.labelRes)
-                            }
-                            Text(
-                                text = stringResource(R.string.watermark_field_omitted_hint, omittedNames),
-                                color = SpektraBrand.onCanvas.copy(alpha = 0.54f),
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                modifier = Modifier.testTag(GrainLayoutTestTags.EXPORT_WATERMARK_OMITTED_HINT),
-                            )
-                        }
-                    }
-
-                    // Contextual quick input: Signature (C1 or when Signature field is toggled on)
-                    if (config.templateId == WatermarkTemplateId.C1_SIGNATURE_CENTER ||
-                        config.isEnabled(WatermarkField.SIGNATURE)
-                    ) {
-                        DarkroomTextField(
-                            value = config.signature,
-                            onValueChange = { raw ->
-                                val cleaned = raw.replace('\n', ' ').take(WatermarkConfig.SIGNATURE_MAX_CHARS)
-                                onConfigChange(config.copy(signature = cleaned))
-                            },
-                            label = stringResource(R.string.watermark_signature_label),
-                            placeholder = stringResource(R.string.watermark_signature_placeholder),
-                            supportingText = "${config.signature.length} / ${WatermarkConfig.SIGNATURE_MAX_CHARS}",
-                        )
-                    }
-
-                    // Contextual quick input: Manual offline Location (when Location chip is checked)
-                    if (config.isEnabled(WatermarkField.LOCATION)) {
-                        DarkroomTextField(
-                            value = config.customLocation,
-                            onValueChange = { raw ->
-                                val cleaned = raw.replace('\n', ' ').take(WatermarkConfig.LOCATION_MAX_CHARS)
-                                onConfigChange(config.copy(customLocation = cleaned))
-                            },
-                            label = stringResource(R.string.watermark_location_label),
-                            placeholder = photoMetadata.exifLocationText
-                                ?: stringResource(R.string.watermark_location_placeholder),
-                            supportingText = null,
-                        )
-                    }
-
-                    // Contextual D1 explicit export aspect crop toggle (default ORIGINAL, never silent)
-                    if (config.templateId == WatermarkTemplateId.D1_MEDIUM_FORMAT) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            DarkroomSectionHeading(stringResource(R.string.watermark_d1_crop_title))
-                            ProvideGrainHudDensity {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .selectableGroup(),
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                ) {
-                                    D1AspectCrop.entries.forEach { crop ->
-                                        DarkroomChoicePill(
-                                            label = stringResource(crop.labelRes),
-                                            selected = config.d1Crop == crop,
-                                            onClick = {
-                                                GrainHaptics.detentTick(context)
-                                                onConfigChange(config.copy(d1Crop = crop))
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("${GrainLayoutTestTags.EXPORT_WATERMARK_D1_CROP_PREFIX}${crop.name}"),
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = stringResource(R.string.watermark_d1_crop_note),
-                                color = SpektraBrand.onCanvas.copy(alpha = 0.48f),
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                            )
-                        }
-                    }
-                }
+                VoraWatermarkPickerBody(
+                    config = config,
+                    onConfigChange = onConfigChange,
+                    sharedSource = sharedSource,
+                    previewBitmap = previewBitmap,
+                    photoMetadata = photoMetadata,
+                    omittedFields = omittedFields,
+                    framelessFormat = framelessFormat,
+                )
             }
 
             // --- Pinned Bottom Action Bar ---
@@ -646,15 +456,17 @@ internal fun VoraExportFrameSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        Icon(
-                            imageVector = SpectraIcons.Export,
-                            contentDescription = null,
-                            tint = SpektraBrand.onCanvasSelected,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
+                        if (confirmLabelOverride == null) {
+                            Icon(
+                                imageVector = SpectraIcons.Export,
+                                contentDescription = null,
+                                tint = SpektraBrand.onCanvasSelected,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
                         Text(
-                            text = if (isBatch) {
+                            text = confirmLabelOverride ?: if (isBatch) {
                                 stringResource(R.string.vora_export_action_batch, batchCount)
                             } else {
                                 stringResource(R.string.vora_export_action_single)
@@ -1049,4 +861,432 @@ private fun DarkroomTextField(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/**
+ * Shared 5-category / 9-style + 14-field chip picker body used by both [VoraExportFrameSheet]
+ * (Simple mode, Lightbox batch, and Pro ExportSheet modal) and [VoraWatermarkInlineControls]
+ * (Pro-mode bottom rail Frame tab).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VoraWatermarkPickerBody(
+    config: WatermarkConfig,
+    onConfigChange: (WatermarkConfig) -> Unit,
+    sharedSource: SharedPickerPreviewSource?,
+    previewBitmap: Bitmap?,
+    photoMetadata: WatermarkPhotoMetadata,
+    omittedFields: Set<WatermarkField>,
+    framelessFormat: Boolean,
+) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+
+    if (framelessFormat) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = SpektraBrand.cameraRawBadgeBg,
+            border = BorderStroke(0.75.dp, SpektraBrand.cameraAccentAmber.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = stringResource(R.string.tool_export_border_high_bit_note),
+                color = SpektraBrand.cameraAccentAmber,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            )
+        }
+    }
+
+    // Quick "No Watermark" option pill row
+    ProvideGrainHudDensity {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val noneSelected = config.isNone
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (noneSelected) SpektraBrand.cameraRawBadgeBg else SpektraBrand.lightboxSurface,
+                border = BorderStroke(
+                    width = if (noneSelected) 1.dp else 0.75.dp,
+                    color = if (noneSelected) SpektraBrand.cameraAccentAmber else SpektraBrand.lightboxBorder,
+                ),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .selectable(
+                        selected = noneSelected,
+                        role = Role.RadioButton,
+                        onClick = {
+                            GrainHaptics.detentTick(context)
+                            onConfigChange(config.withTemplate(WatermarkTemplateId.NONE))
+                        },
+                    )
+                    .testTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}${WatermarkTemplateId.NONE.name}"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.watermark_style_none),
+                        color = if (noneSelected) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.82f),
+                        fontSize = 12.sp,
+                        fontWeight = if (noneSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                    if (noneSelected) {
+                        Text(
+                            text = stringResource(R.string.watermark_badge_in_use),
+                            color = SpektraBrand.onCanvasSelected,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(SpektraBrand.cameraAccentAmber)
+                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Five grouped template categories (9 styles total)
+    WatermarkCategory.entries.forEach { category ->
+        val templates = remember(category) { WatermarkTemplateId.byCategory(category) }
+        WatermarkCategoryGroupSection(
+            category = category,
+            templates = templates,
+            selectedTemplate = config.templateId,
+            baseConfig = config,
+            sharedSource = sharedSource,
+            previewBitmap = previewBitmap,
+            metadata = photoMetadata,
+            onSelectTemplate = { tpl ->
+                GrainHaptics.detentTick(context)
+                onConfigChange(config.withTemplate(tpl))
+            },
+        )
+    }
+
+    // Multi-select field chips (when a watermark style is active)
+    if (!config.isNone) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DarkroomSectionHeading(stringResource(R.string.watermark_section_fields))
+            ProvideGrainHudDensity {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    WatermarkField.entries.forEach { field ->
+                        val checked = config.isEnabled(field)
+                        val omitted = field in omittedFields
+                        val paletteInactive = field == WatermarkField.PALETTE && !config.templateId.usesPalette
+                        WatermarkFieldChip(
+                            field = field,
+                            checked = checked,
+                            omitted = omitted,
+                            paletteInactive = paletteInactive,
+                            onToggle = {
+                                GrainHaptics.detentTick(context)
+                                onConfigChange(config.toggleField(field))
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (omittedFields.isNotEmpty()) {
+                val omittedNames = omittedFields.joinToString("、") { field ->
+                    resources.getString(field.labelRes)
+                }
+                Text(
+                    text = stringResource(R.string.watermark_field_omitted_hint, omittedNames),
+                    color = SpektraBrand.onCanvas.copy(alpha = 0.54f),
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.testTag(GrainLayoutTestTags.EXPORT_WATERMARK_OMITTED_HINT),
+                )
+            }
+        }
+
+        // Contextual quick input: Signature (C1 or when Signature field is toggled on)
+        if (config.templateId == WatermarkTemplateId.C1_SIGNATURE_CENTER ||
+            config.isEnabled(WatermarkField.SIGNATURE)
+        ) {
+            DarkroomTextField(
+                value = config.signature,
+                onValueChange = { raw ->
+                    val cleaned = raw.replace('\n', ' ').take(WatermarkConfig.SIGNATURE_MAX_CHARS)
+                    onConfigChange(config.copy(signature = cleaned))
+                },
+                label = stringResource(R.string.watermark_signature_label),
+                placeholder = stringResource(R.string.watermark_signature_placeholder),
+                supportingText = "${config.signature.length} / ${WatermarkConfig.SIGNATURE_MAX_CHARS}",
+            )
+        }
+
+        // Contextual quick input: Manual offline Location (when Location chip is checked)
+        if (config.isEnabled(WatermarkField.LOCATION)) {
+            DarkroomTextField(
+                value = config.customLocation,
+                onValueChange = { raw ->
+                    val cleaned = raw.replace('\n', ' ').take(WatermarkConfig.LOCATION_MAX_CHARS)
+                    onConfigChange(config.copy(customLocation = cleaned))
+                },
+                label = stringResource(R.string.watermark_location_label),
+                placeholder = photoMetadata.exifLocationText
+                    ?: stringResource(R.string.watermark_location_placeholder),
+                supportingText = null,
+            )
+        }
+
+        // Contextual D1 explicit export aspect crop toggle (default ORIGINAL, never silent)
+        if (config.templateId == WatermarkTemplateId.D1_MEDIUM_FORMAT) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DarkroomSectionHeading(stringResource(R.string.watermark_d1_crop_title))
+                ProvideGrainHudDensity {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        D1AspectCrop.entries.forEach { crop ->
+                            DarkroomChoicePill(
+                                label = stringResource(crop.labelRes),
+                                selected = config.d1Crop == crop,
+                                onClick = {
+                                    GrainHaptics.detentTick(context)
+                                    onConfigChange(config.copy(d1Crop = crop))
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("${GrainLayoutTestTags.EXPORT_WATERMARK_D1_CROP_PREFIX}${crop.name}"),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.watermark_d1_crop_note),
+                    color = SpektraBrand.onCanvas.copy(alpha = 0.48f),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Inline 5-category / 9-style watermark controls for Pro-mode's bottom rail `Frame` tab.
+ * Shares the exact same picker body, 420px shared preview source, and persisted state.
+ */
+@Composable
+internal fun VoraWatermarkInlineControls(
+    config: WatermarkConfig,
+    onConfigChange: (WatermarkConfig) -> Unit,
+    previewBitmap: Bitmap?,
+    photoMetadata: WatermarkPhotoMetadata,
+    framelessFormat: Boolean,
+) {
+    val sharedSource = rememberSharedPickerPreviewSource(previewBitmap)
+    val effectiveConfig = if (framelessFormat) WatermarkConfig.NONE else config
+    val activeRender = rememberRenderedWatermarkCard(sharedSource, effectiveConfig, photoMetadata)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        VoraWatermarkPickerBody(
+            config = config,
+            onConfigChange = onConfigChange,
+            sharedSource = sharedSource,
+            previewBitmap = previewBitmap,
+            photoMetadata = photoMetadata,
+            omittedFields = activeRender?.layout?.omittedFields.orEmpty(),
+            framelessFormat = framelessFormat,
+        )
+    }
+}
+
+/**
+ * Compact smoked-glass watermark entry card embedded in Pro-mode [ExportSheet].
+ * Shows a live miniature preview of the active template + active field summary; tapping opens
+ * the unified [VoraExportFrameSheet] picker.
+ */
+@Composable
+internal fun VoraWatermarkEntryCard(
+    config: WatermarkConfig,
+    previewBitmap: Bitmap?,
+    photoMetadata: WatermarkPhotoMetadata,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val resources = LocalResources.current
+    val sharedSource = rememberSharedPickerPreviewSource(previewBitmap)
+    val activeRender = rememberRenderedWatermarkCard(sharedSource, config, photoMetadata)
+    val thumbImage = if (config.isNone) {
+        sharedSource?.thumb?.takeUnless { it.isRecycled }?.asImageBitmap()
+    } else {
+        activeRender?.bitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
+            ?: sharedSource?.thumb?.takeUnless { it.isRecycled }?.asImageBitmap()
+    }
+    val styleTitle = if (config.isNone) {
+        stringResource(R.string.watermark_style_none)
+    } else {
+        val catLabel = config.templateId.category?.let { resources.getString(it.labelRes) }
+        val tplLabel = resources.getString(config.templateId.labelRes)
+        if (catLabel != null) "$catLabel · $tplLabel" else tplLabel
+    }
+    val subtitle = if (config.isNone) {
+        stringResource(R.string.watermark_picker_change)
+    } else {
+        buildList {
+            add(resources.getString(R.string.watermark_fields_count, config.enabledFields.size))
+            if (config.templateId == WatermarkTemplateId.D1_MEDIUM_FORMAT && config.d1Crop != D1AspectCrop.ORIGINAL) {
+                add(resources.getString(config.d1Crop.labelRes))
+            }
+        }.joinToString(" · ")
+    }
+
+    VoraSmokedGlassSurface(
+        tier = VoraSmokedGlassTier.INSET_CARD,
+        shape = RoundedCornerShape(14.dp),
+        accentRimColor = if (config.isNone) null else SpektraBrand.cameraAccentAmber.copy(alpha = 0.5f),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag(GrainLayoutTestTags.EXPORT_FRAME_PREVIEW),
+    ) {
+        ProvideGrainHudDensity {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SpektraBrand.canvasNearBlack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (thumbImage != null) {
+                        Image(
+                            bitmap = thumbImage,
+                            contentDescription = stringResource(
+                                R.string.tool_export_border_preview_cd,
+                                stringResource(config.templateId.labelRes),
+                            ),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(3.dp),
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = styleTitle,
+                        color = SpektraBrand.onCanvas,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        color = SpektraBrand.onCanvas.copy(alpha = 0.62f),
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = SpektraBrand.cameraRawBadgeBg,
+                    border = BorderStroke(0.75.dp, SpektraBrand.cameraAccentAmber.copy(alpha = 0.55f)),
+                ) {
+                    Text(
+                        text = stringResource(R.string.watermark_picker_change),
+                        color = SpektraBrand.cameraAccentAmber,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Live full-canvas watermark preview shown in Pro-mode while the bottom rail `Frame` tab is open. */
+@Composable
+internal fun VoraWatermarkPreviewCanvas(
+    preview: Bitmap,
+    config: WatermarkConfig,
+    photoMetadata: WatermarkPhotoMetadata,
+    bottomInset: Dp,
+) {
+    val context = LocalContext.current
+    val dispatchers = rememberAppDispatchers()
+    var rendered by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(preview, config, photoMetadata) {
+        val next = withContext(dispatchers.default) {
+            if (config.isNone) return@withContext null
+            acquirePreviewLease(preview)?.use { lease ->
+                val bmp = lease.value
+                if (bmp.isRecycled) return@use null
+                runCatching {
+                    WatermarkRenderer.render(
+                        context = context.applicationContext,
+                        photo = bmp,
+                        config = config,
+                        metadata = photoMetadata,
+                    )?.bitmap
+                }.getOrNull()
+            }
+        }
+        val old = rendered
+        rendered = next
+        if (old != null && old !== next && old !== preview && !old.isRecycled) {
+            old.recycle()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            val cur = rendered
+            if (cur != null && cur !== preview && !cur.isRecycled) cur.recycle()
+        }
+    }
+    val shown = rendered?.takeUnless { it.isRecycled }?.asImageBitmap() ?: rememberLeasedImage(preview)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(SpektraBrand.canvasNearBlack)
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomInset + 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (shown != null) {
+            Image(
+                bitmap = shown,
+                contentDescription = stringResource(R.string.frame_preview_cd),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
 }

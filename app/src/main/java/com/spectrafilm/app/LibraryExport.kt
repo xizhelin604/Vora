@@ -200,14 +200,15 @@ internal class LibraryExportFlow(
     var options by mutableStateOf(
         decodeLibraryExportOptions(
             prefs.getString(KEY_LIBRARY_EXPORT_OPTIONS, null),
-            AppSettings.from(context).let { libraryExportDefaults(it.exportFormat, it.exportQuality, it.exportBorder) },
-        ),
+            AppSettings.from(context).let { libraryExportDefaults(it.exportFormat, it.exportQuality, FilmBorder.NONE) },
+        ).withWatermark(VoraExportFramePrefs.readLastWatermark(AppSettings.from(context))),
     )
     var keepGps by mutableStateOf(AppSettings.from(context).exportKeepGps)
 
     /** Open the sheet for [frames]; [onStarted] runs once their export has started. */
     fun request(frames: List<LibraryEntry>, onStarted: () -> Unit) {
         if (frames.isEmpty()) return
+        options = options.withWatermark(VoraExportFramePrefs.readLastWatermark(AppSettings.from(context)))
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
             ContextCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
             PackageManager.PERMISSION_GRANTED
@@ -236,6 +237,7 @@ internal class LibraryExportFlow(
     fun export() {
         val (frames, onStarted) = pending ?: return
         pending = null
+        VoraExportFramePrefs.saveLastWatermark(AppSettings.from(context), options.watermark)
         prefs.edit { putString(KEY_LIBRARY_EXPORT_OPTIONS, encodeLibraryExportOptions(options)) }
         when (startLibraryExport(context, frames, options, keepGps)) {
             LibraryExportStart.STARTED -> onStarted()
@@ -271,9 +273,15 @@ internal fun rememberLibraryExportFlow(snackbar: SnackbarHostState, scope: Corou
 internal fun LibraryExportSheet(flow: LibraryExportFlow) {
     val (frames, _) = flow.pending ?: return
     val count = libraryExportFrames(frames).size.coerceAtLeast(1)
+    val appCtx = LocalContext.current.applicationContext
     ExportSheet(
         options = flow.options,
-        onOptionsChange = { flow.options = it },
+        onOptionsChange = { next ->
+            if (next.watermark != flow.options.watermark) {
+                VoraExportFramePrefs.saveLastWatermark(AppSettings.from(appCtx), next.watermark)
+            }
+            flow.options = next
+        },
         // Each photo's own colour space is part of its edit; the sheet hides this section.
         colorSpace = ColorSpace.SRGB,
         onColorSpaceChange = {},

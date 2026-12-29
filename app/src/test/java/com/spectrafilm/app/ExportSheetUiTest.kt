@@ -108,4 +108,13 @@ class ExportSheetUiTest {
         compose.onNodeWithText(str(R.string.tool_export_color_space)).assertDoesNotExist()
         compose.onNode(exportButton()).performScrollTo()
     }
+
+    @Test fun proExportSheetUsesUnifiedWatermarkSectionWithoutLegacyCaptionControls() {
+        show(options = jpeg.copy(watermark = com.spectrafilm.app.watermark.WatermarkConfig.DEFAULT))
+        compose.onNodeWithText(str(R.string.watermark_section_title)).performScrollTo()
+        compose.onNodeWithText(str(R.string.watermark_picker_change)).performScrollTo()
+        // Legacy "Caption" & "Aspect" frame controls must not appear in Pro ExportSheet.
+        compose.onNodeWithText(str(R.string.frame_caption)).assertDoesNotExist()
+        compose.onNodeWithText(str(R.string.frame_aspect)).assertDoesNotExist()
+    }
 }

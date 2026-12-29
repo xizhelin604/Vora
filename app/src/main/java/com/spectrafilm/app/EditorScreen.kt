@@ -1140,10 +1140,15 @@ internal fun EditorScreen(
             withContext(dispatchers.io) { DateStampText.readCaptureDate(ctx, uri) }
         }
     }
-    // Worded only while the Frame tab is open; the export words its own from the same facts.
-    val frameCaption = if (activeCategory == Category.FRAME) {
-        rememberFrameCaption(exportOptions.frame, sourceUri, state.filmProfile, state.grainPresetId)
-    } else null
+    // Watermark metadata read only while the Pro Frame tab is open.
+    val frameWatermarkMetadata = if (activeCategory == Category.FRAME) {
+        rememberVoraWatermarkMetadata(
+            sourceUri = sourceUri,
+            filmProfile = state.filmProfile,
+            sidecarMetadata = state.sourceCameraMetadata,
+            presetId = state.grainPresetId,
+        )
+    } else com.spectrafilm.app.watermark.WatermarkPhotoMetadata()
     // RAW cleanup acts inside the RAW decode, so it is only offered for a RAW.
     val isRawSource = sourceKind == SourceKind.RAW
     fun toolShown(c: Category) = c != Category.RAW_CLEANUP || isRawSource
@@ -1204,7 +1209,7 @@ internal fun EditorScreen(
             reconcileVisibleSourceAfterFailure = ::reconcileVisibleSourceAfterFailure,
             exportOptions = exportOptions,
             onExportOptionsChange = { exportVm.onAction(ExportAction.SetOptions(it)) },
-            frameCaption = frameCaption,
+            watermarkMetadata = frameWatermarkMetadata,
         )
     }
     // The Crop tab draws its frame on the photo only once the preview on screen is the
@@ -1215,9 +1220,9 @@ internal fun EditorScreen(
         rememberCropDraft(it, state.crop, state.cropCenter, state.cropSize, state.straightenDegrees, cropDraftEpoch)
     }
     SideEffect { cropDraftRef.value = if (toolUi.cropOpen) cropDraft else null }
-    // The Frame tab shows the photo with its frame, painted by the export's own renderer.
+    // The Frame tab shows the photo with its watermark, painted by the export's own renderer.
     val frameCanvasBmp = preview?.takeIf {
-        activeCategory == Category.FRAME && !it.isRecycled && !exportOptions.frameSpec.isNone
+        activeCategory == Category.FRAME && !it.isRecycled && !exportOptions.watermark.isNone
     }
     val ownCanvas = cropDraft != null || frameCanvasBmp != null
     // Default to the restrained Grain Darkroom Single-Dial editor; users can still toggle to
@@ -1245,11 +1250,11 @@ internal fun EditorScreen(
                 )
             }
         } else if (framePreview != null) {
-            FramedPreviewCanvas(
+            VoraWatermarkPreviewCanvas(
                 preview = framePreview,
-                spec = exportOptions.frameSpec,
+                config = exportOptions.watermark,
+                photoMetadata = frameWatermarkMetadata,
                 bottomInset = maxOf(panelInset, fitBottomInset),
-                caption = frameCaption,
             )
         } else PreviewRegion(
             zoomRequests = viewerVm.zoomRequests,
@@ -1706,13 +1711,15 @@ internal fun EditorScreen(
                 setStatus = { status = it },
             )
 
-            // Recipe restore / status snackbar (above the bottom bar / nav).
+            // Smoked Liquid Glass status / export-saved capsule floated below the top bar so it
+            // never covers the 0.00 EV bottom dial or pro-mode bottom sliders.
             SnackbarHost(
                 hostState = snackbarHost,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 88.dp, start = 16.dp, end = 16.dp),
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, start = 16.dp, end = 16.dp),
+                snackbar = { data -> VoraSmokedGlassSnackbar(snackbarData = data) },
             )
 
             if (proSaveCustomPresetOpen) {

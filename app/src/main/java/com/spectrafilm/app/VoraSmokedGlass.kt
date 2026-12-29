@@ -17,6 +17,8 @@ package com.spectrafilm.app
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -41,10 +43,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SnackbarData
+import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -450,6 +461,100 @@ internal fun VoraSmokedGlassDialog(
                             dismissButton()
                         }
                         confirmButton()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Smoked Liquid Glass snackbar capsule built on [VoraSmokedGlassSurface] (`CAPSULE` tier):
+ * deep neutral charcoal translucent fill, 0.75dp hairline specular rim, warm white body text,
+ * and amber action pill (e.g. "打开") — zero Material 3 white `inverseSurface` rectangle and
+ * zero cross-layer RenderEffect blur overhead over the editor preview canvas.
+ */
+@Composable
+internal fun VoraSmokedGlassSnackbar(
+    snackbarData: SnackbarData,
+    modifier: Modifier = Modifier,
+) {
+    val visuals = snackbarData.visuals
+    ProvideGrainHudDensity {
+        VoraSmokedGlassSurface(
+            tier = VoraSmokedGlassTier.CAPSULE,
+            shape = CircleShape,
+            shadowElevation = 10.dp,
+            contentColor = SpektraBrand.onCanvas,
+            modifier = modifier.widthIn(max = 420.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .padding(
+                        start = 18.dp,
+                        end = if (visuals.actionLabel != null || visuals.withDismissAction) 10.dp else 18.dp,
+                        top = 10.dp,
+                        bottom = 10.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = visuals.message,
+                    color = SpektraBrand.onCanvas.copy(alpha = 0.94f),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                visuals.actionLabel?.let { label ->
+                    val actionInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(SpektraBrand.cameraRawBadgeBg)
+                            .border(0.6.dp, SpektraBrand.cameraAccentAmber.copy(alpha = 0.45f), CircleShape)
+                            .clickable(
+                                interactionSource = actionInteraction,
+                                indication = ripple(color = SpektraBrand.cameraAccentAmber.copy(alpha = 0.24f)),
+                                role = Role.Button,
+                                onClick = { snackbarData.performAction() },
+                            )
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            color = SpektraBrand.cameraAccentAmber,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+                if (visuals.withDismissAction) {
+                    val dismissInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = dismissInteraction,
+                                indication = ripple(color = SpektraBrand.onCanvas.copy(alpha = 0.16f)),
+                                role = Role.Button,
+                                onClick = { snackbarData.dismiss() },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = SpectraIcons.Cancel,
+                            contentDescription = null,
+                            tint = SpektraBrand.onCanvas.copy(alpha = 0.65f),
+                            modifier = Modifier.size(15.dp),
+                        )
                     }
                 }
             }

@@ -466,7 +466,9 @@ internal fun AlbumDetail(
                 snackbar,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(WindowInsets.navigationBars.asPaddingValues()),
+                    .padding(WindowInsets.navigationBars.asPaddingValues())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                snackbar = { data -> VoraSmokedGlassSnackbar(snackbarData = data) },
             )
         }
     }

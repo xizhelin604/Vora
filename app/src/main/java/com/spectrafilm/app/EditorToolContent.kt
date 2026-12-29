@@ -75,8 +75,9 @@ internal fun ColumnScope.EditorToolContent(
     reconcileVisibleSourceAfterFailure: (SourceRestoreResult?) -> Unit,
     exportOptions: ExportOptions,
     onExportOptionsChange: (ExportOptions) -> Unit,
-    /** The frame caption as worded for this photo (null: none, or nothing to word it with). */
-    frameCaption: String? = null,
+    /** Photo metadata for the unified 5-category / 9-style Watermark controls on the Frame tab. */
+    watermarkMetadata: com.spectrafilm.app.watermark.WatermarkPhotoMetadata =
+        com.spectrafilm.app.watermark.WatermarkPhotoMetadata(),
 ) {
     val snackbarHost = screen.snackbarHost
     val presetListState = screen.presetListState
@@ -163,13 +164,16 @@ internal fun ColumnScope.EditorToolContent(
             },
         )
         Category.DISPLAY -> DisplaySection(state)
-        Category.FRAME -> FrameControls(
-            spec = exportOptions.frameSpec,
-            onChange = { onExportOptionsChange(exportOptions.withFrame(it)) },
-            preview = preview,
-            frameless = exportOptions.effectiveFrame().isNone && !exportOptions.frameSpec.isNone,
-            caption = frameCaption,
-            captionKnown = preview != null,
+        Category.FRAME -> VoraWatermarkInlineControls(
+            config = exportOptions.watermark,
+            onConfigChange = { next ->
+                VoraExportFramePrefs.saveLastWatermark(settings, next)
+                onExportOptionsChange(exportOptions.withWatermark(next))
+            },
+            previewBitmap = preview,
+            photoMetadata = watermarkMetadata,
+            framelessFormat = exportOptions.format.isHighBitDepth() ||
+                exportOptions.format == ExportFormat.SCENE_LINEAR_TIFF,
         )
         Category.PRESETS -> EditorPresetPanel(
             dispatchers = dispatchers,

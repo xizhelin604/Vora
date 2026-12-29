@@ -292,6 +292,8 @@ private suspend fun exportBatchPhoto(
     val cctf = descriptor.engineCctfEncoding ?: false
     val longEdge = options.targetLongEdge()
     val border = options.effectiveFrame()
+    val watermark = options.effectiveWatermark()
+    val effectiveJpegQuality = if (!watermark.isNone) maxOf(options.jpegQuality, 95) else options.jpegQuality
     val sharpen = options.effectiveSharpen()
     val isNegative = RicohNegativePipeline.isNegativeLook(state)
     val negRoute = RicohNegativePipeline.routeFor(state, source.kind)
@@ -385,23 +387,43 @@ private suspend fun exportBatchPhoto(
                 }
             } ?: full
             if (sized.isMutable) sharpenBitmapInPlace(sized, sharpen)
-            val layout = FilmBorderGeometry.layout(
-                border,
-                sized.width,
-                sized.height,
-                FilmBorderGeometry.frameNumberFor(source.uri.toString()),
-                frameCaption,
-                defaultEdgeLabel = stripEdgeLabel,
-            )
-            val framed = layout?.let { l ->
-                FilmBorderRenderer.render(sized, l).also {
+            val framed = if (!watermark.isNone) {
+                val rollFrameNum = com.spectrafilm.app.camera.CaptureFilmRoll
+                    .frameNumberForSourceUri(app, source.uri.toString())
+                val wmMeta = com.spectrafilm.app.watermark.WatermarkMetadataFormatter.fromExifTags(
+                    tags = srcExif.tags,
+                    filmName = stockLabel,
+                    lightboxFrameNumber = rollFrameNum,
+                )
+                com.spectrafilm.app.watermark.WatermarkRenderer.render(
+                    context = app,
+                    photo = sized,
+                    config = watermark,
+                    metadata = wmMeta,
+                    analysisCacheKey = source.uri.toString(),
+                )?.bitmap?.also {
                     bitmap = it
                     runCatching { sized.recycle() }
-                }
-            } ?: sized
+                } ?: sized
+            } else {
+                val layout = FilmBorderGeometry.layout(
+                    border,
+                    sized.width,
+                    sized.height,
+                    FilmBorderGeometry.frameNumberFor(source.uri.toString()),
+                    frameCaption,
+                    defaultEdgeLabel = stripEdgeLabel,
+                )
+                layout?.let { l ->
+                    FilmBorderRenderer.render(sized, l).also {
+                        bitmap = it
+                        runCatching { sized.recycle() }
+                    }
+                } ?: sized
+            }
             return withContext(io) {
                 saveToGallery(
-                    app, framed, descriptor, options.jpegQuality, srcExif,
+                    app, framed, descriptor, effectiveJpegQuality, srcExif,
                     displayName = baseName, onCommitted = onCommitted,
                 )
             }
@@ -466,28 +488,52 @@ private suspend fun exportBatchPhoto(
                     }
                 } ?: full
                 if (sized.isMutable) sharpenBitmapInPlace(sized, sharpen)
-                val layout = FilmBorderGeometry.layout(
-                    border,
-                    sized.width,
-                    sized.height,
-                    FilmBorderGeometry.frameNumberFor(source.uri.toString()),
-                    frameCaption,
-                    defaultEdgeLabel = stripEdgeLabel,
-                )
-                val framed = layout?.let { l ->
-                    FilmBorderRenderer.render(sized, l).also {
+                val gainMapBorder: BorderLayout?
+                val framed = if (!watermark.isNone) {
+                    val rollFrameNum = com.spectrafilm.app.camera.CaptureFilmRoll
+                        .frameNumberForSourceUri(app, source.uri.toString())
+                    val wmMeta = com.spectrafilm.app.watermark.WatermarkMetadataFormatter.fromExifTags(
+                        tags = srcExif.tags,
+                        filmName = stockLabel,
+                        lightboxFrameNumber = rollFrameNum,
+                    )
+                    val wmRes = com.spectrafilm.app.watermark.WatermarkRenderer.render(
+                        context = app,
+                        photo = sized,
+                        config = watermark,
+                        metadata = wmMeta,
+                        analysisCacheKey = source.uri.toString(),
+                    )
+                    gainMapBorder = wmRes?.layout?.toGainMapBorderLayoutOrNull(sized.width, sized.height)
+                    wmRes?.bitmap?.also {
                         bitmap = it
                         runCatching { sized.recycle() }
-                    }
-                } ?: sized
+                    } ?: sized
+                } else {
+                    val layout = FilmBorderGeometry.layout(
+                        border,
+                        sized.width,
+                        sized.height,
+                        FilmBorderGeometry.frameNumberFor(source.uri.toString()),
+                        frameCaption,
+                        defaultEdgeLabel = stripEdgeLabel,
+                    )
+                    gainMapBorder = layout
+                    layout?.let { l ->
+                        FilmBorderRenderer.render(sized, l).also {
+                            bitmap = it
+                            runCatching { sized.recycle() }
+                        }
+                    } ?: sized
+                }
                 if (descriptor.metadata.hdrGainMap != null) {
                     runCatching {
-                        attachRenderedGainmap(res, framed, descriptor, layout, sceneTap)
+                        attachRenderedGainmap(res, framed, descriptor, gainMapBorder, sceneTap)
                     }.onFailure { Diag.w("batch gain map failed; exporting SDR base: $it") }
                 }
                 withContext(io) {
                     saveToGallery(
-                        app, framed, descriptor, options.jpegQuality, srcExif,
+                        app, framed, descriptor, effectiveJpegQuality, srcExif,
                         displayName = baseName, onCommitted = onCommitted,
                     )
                 }

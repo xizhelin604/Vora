@@ -121,6 +121,7 @@ internal fun startEditorExport(
         onSettingsAction(SettingsAction.SetKeepGps(exportKeepGps))
         onSettingsAction(SettingsAction.SetExportBorder(exportOptions.border))
         onSettingsAction(SettingsAction.SetExportFrame(exportOptions.frame))
+        VoraExportFramePrefs.saveLastWatermark(AppSettings.from(ctx), exportOptions.watermark)
         val fmt = outputDescriptor.format
         val exportFmt = fmt
         val exportIsOriginal = GrainFilmLibrary.isOriginalLook(state)
