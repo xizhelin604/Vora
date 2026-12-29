@@ -54,7 +54,7 @@ android {
         versionCode = 16
         versionName = "1.0.1"
         testInstrumentationRunner = "com.spectrafilm.app.ReleaseCandidateSmokeInstrumentation"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     signingConfigs {
@@ -113,6 +113,17 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/*.version",
+                "META-INF/LICENSE*",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "DebugProbesKt.bin",
+            )
+        }
+    }
     // Per-app language (Android 13+): AGP writes the LocaleConfig from the values-* folders,
     // so a translation shows up in the system's per-app language list with no code change.
     // The default (unqualified) locale is declared in src/main/res/resources.properties.

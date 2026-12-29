@@ -65,6 +65,8 @@ internal sealed interface UpdateAction {
     data object AutoCheck : UpdateAction
     /** Settings button; always checks and always shows a newer release. */
     data object CheckNow : UpdateAction
+    /** Settings inline check: updates row status without popping up the modal dialog. */
+    data object CheckInline : UpdateAction
     data class SetAutoCheck(val enabled: Boolean) : UpdateAction
     /** Re-open the dialog for a release already found (Settings status row). */
     data object ShowOffer : UpdateAction
@@ -142,7 +144,8 @@ internal class UpdateController(
     fun onAction(action: UpdateAction) {
         when (action) {
             UpdateAction.AutoCheck -> autoCheck()
-            UpdateAction.CheckNow -> check(manual = true)
+            UpdateAction.CheckNow -> check(manual = true, showDialogOnNewer = true)
+            UpdateAction.CheckInline -> check(manual = true, showDialogOnNewer = false)
             is UpdateAction.SetAutoCheck -> {
                 prefs.autoCheck = action.enabled
                 _state.update { it.copy(autoCheck = action.enabled) }
@@ -150,7 +153,7 @@ internal class UpdateController(
             UpdateAction.ShowOffer -> latest?.let { showOffer(it) }
             UpdateAction.Install -> install()
             UpdateAction.OpenReleasePage -> {
-                _state.value.offer?.info?.let(backend::openRelease)
+                (_state.value.offer?.info ?: latest)?.let(backend::openRelease)
                 dismiss()
             }
             UpdateAction.Later -> dismiss()
@@ -171,7 +174,7 @@ internal class UpdateController(
         check(manual = false)
     }
 
-    private fun check(manual: Boolean) {
+    private fun check(manual: Boolean, showDialogOnNewer: Boolean = true) {
         if (checkJob?.isActive == true || installJob?.isActive == true) return
         val current = backend.currentVersion()
         if (current == null) {
@@ -194,7 +197,9 @@ internal class UpdateController(
                     _state.update {
                         it.copy(status = UpdateStatus.AVAILABLE, latestTag = info.latestTag)
                     }
-                    if (manual || UpdateCheckPolicy.autoPrompts(info, prefs.skippedTag)) showOffer(info)
+                    if (showDialogOnNewer && (manual || UpdateCheckPolicy.autoPrompts(info, prefs.skippedTag))) {
+                        showOffer(info)
+                    }
                 }
             }
         }

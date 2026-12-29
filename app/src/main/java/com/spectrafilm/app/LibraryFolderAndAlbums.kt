@@ -263,7 +263,15 @@ internal fun LibraryFolderAndAlbums(
         },
         closeNavigation = selecting || gallerySelecting,
         // One host per state: beside an open album, the album's pane shows them.
-        snackbarHost = { if (!albumOpen) SnackbarHost(snackbar) },
+        snackbarHost = {
+            if (!albumOpen) {
+                SnackbarHost(
+                    hostState = snackbar,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    snackbar = { data -> VoraSmokedGlassSnackbar(snackbarData = data) },
+                )
+            }
+        },
         floatingActionButton = {
             if (!selecting && !gallerySelecting) {
                 LibraryFabMenu(

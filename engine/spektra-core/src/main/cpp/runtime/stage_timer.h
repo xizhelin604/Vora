@@ -46,10 +46,12 @@ enum StageSlot {
     STG_DIFFUSION,        // camera optical diffusion filter (Black Pro-Mist)
     STG_LENS_BLUR,        // camera lens blur (Gaussian)
     STG_HALATION,         // in-emulsion scatter + back-reflection halation
+    STG_EXPOSURE_LOG10,   // non-fused linear irradiance -> log10 exposure bridge
     STG_DEVELOP,          // exposure->density curve interpolation
     STG_DIR_COUPLERS,     // DIR-coupler density correction (spatial)
     STG_GRAIN,            // stochastic AgX grain particle model
-    STG_PRINT_EXPOSE,     // enlarger expose + print develop (print route)
+    STG_PRINT_EXPOSE,     // enlarger expose (+ fused print develop when resident)
+    STG_PRINT_DEVELOP,    // standalone print develop curve interpolation (CPU fallback)
     STG_SCAN,             // scan(): whole stage, density -> display RGB (CPU or GPU)
     STG_SCAN_SPATIAL,     // SUB-MEASURE of scan: gamut compress / lens blur / unsharp
     STG_GLARE,            // SUB-MEASURE of scan: viewing-glare FIELD build (print
@@ -68,10 +70,12 @@ inline const char* stage_name(int s) {
         case STG_DIFFUSION:     return "camera_diffusion";
         case STG_LENS_BLUR:     return "lens_blur";
         case STG_HALATION:      return "halation";
+        case STG_EXPOSURE_LOG10:return "exposure_log10";
         case STG_DEVELOP:       return "develop";
         case STG_DIR_COUPLERS:  return "dir_couplers";
         case STG_GRAIN:         return "grain";
         case STG_PRINT_EXPOSE:  return "print_expose";
+        case STG_PRINT_DEVELOP: return "print_develop";
         case STG_SCAN:          return "scan";
         case STG_SCAN_SPATIAL:  return "scan_spatial";
         case STG_GLARE:         return "glare_field";
@@ -264,6 +268,11 @@ struct StageTimingSnapshot {
     const char* gpu_grain_reason = "";   // process-lifetime literal
     double gpu_grain_gpu_ms = 0.0;
     uint32_t gpu_grain_bands = 0;      // row bands; >1 means the frame was split (#282)
+    bool gpu_resident_attempted = false;
+    bool gpu_resident_engaged = false;
+    const char* gpu_resident_reason = "";
+    double gpu_resident_up_ms = 0.0;
+    double gpu_resident_down_ms = 0.0;
     uint32_t gpu_fft_calls = 0;          // fft_convolve calls that ENGAGED
     uint32_t gpu_fft_tiles = 0;          // overlap-save tiles, summed
     int gpu_fft_n = 0;                   // largest transform axis used
@@ -400,6 +409,20 @@ inline void stage_timing_note_gpu_grain(bool attempted, bool engaged,
     c.gpu_grain_reason = reason ? reason : "";
     c.gpu_grain_gpu_ms = gpu_ms;
     c.gpu_grain_bands = bands;
+}
+
+inline void stage_timing_note_gpu_resident(bool attempted, bool engaged,
+                                           const char* reason,
+                                           double up_ms = 0.0,
+                                           double down_ms = 0.0) {
+    StageTimingThreadState& state = stage_timing_state();
+    if (state.depth <= 0) return;
+    StageTimingSnapshot& c = state.current;
+    c.gpu_resident_attempted = attempted;
+    c.gpu_resident_engaged = engaged;
+    c.gpu_resident_reason = reason ? reason : "";
+    c.gpu_resident_up_ms += up_ms;
+    c.gpu_resident_down_ms += down_ms;
 }
 
 inline void stage_timing_note_fft_fallback() {
@@ -719,6 +742,15 @@ inline int stage_timings_format(char* buf, int cap) {
             snapshot.grain_prep_ms, snapshot.grain_accum_ms,
             snapshot.grain_micro_ms, snapshot.grain_final_ms,
             snapshot.grain_layers_ms);
+        if (n > 0) off += n;
+    }
+    if (snapshot.gpu_resident_attempted && off < cap - 1) {
+        int n = std::snprintf(buf + off, static_cast<size_t>(cap - off),
+                              "%sgpu_resident=%s/%s/up%.1f/down%.1f", off ? " " : "",
+                              snapshot.gpu_resident_engaged ? "engaged" : "fallback",
+                              snapshot.gpu_resident_reason && snapshot.gpu_resident_reason[0]
+                                  ? snapshot.gpu_resident_reason : "none",
+                              snapshot.gpu_resident_up_ms, snapshot.gpu_resident_down_ms);
         if (n > 0) off += n;
     }
     if (snapshot.gpu_submissions && off < cap - 1) {

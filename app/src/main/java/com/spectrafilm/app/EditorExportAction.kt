@@ -121,6 +121,7 @@ internal fun startEditorExport(
         onSettingsAction(SettingsAction.SetKeepGps(exportKeepGps))
         onSettingsAction(SettingsAction.SetExportBorder(exportOptions.border))
         onSettingsAction(SettingsAction.SetExportFrame(exportOptions.frame))
+        VoraExportFramePrefs.saveLastWatermark(AppSettings.from(ctx), exportOptions.watermark)
         val fmt = outputDescriptor.format
         val exportFmt = fmt
         val exportIsOriginal = GrainFilmLibrary.isOriginalLook(state)
@@ -141,8 +142,14 @@ internal fun startEditorExport(
         val longEdge = exportOptions.targetLongEdge()
         val exportBorder = exportOptions.effectiveBorder()
         val exportFrame = exportOptions.effectiveFrame()
+        val exportWatermark = exportOptions.effectiveWatermark()
         val exportSharpen = exportOptions.effectiveSharpen()
         val keepGps = exportKeepGps
+        val exportJpegQuality = if (!exportWatermark.isNone) {
+            maxOf(exportOptions.jpegQuality, 95)
+        } else {
+            exportOptions.jpegQuality
+        }
         // Wall-clock breadcrumbs for the on-device baseline capture
         // (issue #119): logcat-visible start marker + duration on ok/fail.
         val exportStartMs = System.currentTimeMillis()
@@ -169,7 +176,6 @@ internal fun startEditorExport(
         val exportSkin = SkinFields.current()
         val exportAdjustments = state.localAdjustments.toList()
             .withSkinField(exportParams.io, entry = exportSkin)
-        val exportJpegQuality = exportOptions.jpegQuality
         val exportSourceUri = sourceUri
         val exportAspectRatio = GrainAspectRatio.sanitize(state.aspectRatio)
         val exportAspectOrientation = GrainAspectOrientation.sanitize(state.aspectOrientation)
@@ -259,6 +265,15 @@ internal fun startEditorExport(
                             }
                         }
                     val exportContract = ExportCaches.contractVersionOf(exportContext)
+                    val lightboxFrameNumber = if (!exportWatermark.isNone) {
+                        com.spectrafilm.app.camera.CaptureFilmRoll.frameNumberForSourceUri(
+                            exportContext,
+                            exportSourceUri?.toString(),
+                        )
+                    } else null
+                    val watermarkCtxKey = if (!exportWatermark.isNone) {
+                        "film=$frameStock|fn=${lightboxFrameNumber ?: ""}"
+                    } else null
                     exportCacheKey = exportSource?.let {
                         ExportCacheKey.compute(
                             it,
@@ -272,6 +287,8 @@ internal fun startEditorExport(
                             exportContract,
                             exportSharpen,
                             exportFrame.look,
+                            watermark = exportWatermark,
+                            watermarkContextKey = watermarkCtxKey,
                         )
                     }
                     // Pre-encode identity: the same payload serves every
@@ -435,20 +452,38 @@ internal fun startEditorExport(
                                 if (sized.isMutable) {
                                     sharpenBitmapInPlace(sized, exportSharpen)
                                 }
-                                val borderLayout = FilmBorderGeometry.layout(
-                                    exportFrame,
-                                    sized.width,
-                                    sized.height,
-                                    FilmBorderGeometry.frameNumberFor(exportSource?.contentSha256),
-                                    frameCaption,
-                                    defaultEdgeLabel = exportStripEdgeLabel,
-                                )
-                                val framed = borderLayout?.let { layout ->
-                                    FilmBorderRenderer.render(sized, layout).also {
+                                val framed = if (!exportWatermark.isNone) {
+                                    val wmMeta = com.spectrafilm.app.watermark.WatermarkMetadataFormatter.fromExifTags(
+                                        tags = srcExif.tags,
+                                        filmName = frameStock,
+                                        lightboxFrameNumber = lightboxFrameNumber,
+                                    )
+                                    com.spectrafilm.app.watermark.WatermarkRenderer.render(
+                                        context = exportContext,
+                                        photo = sized,
+                                        config = exportWatermark,
+                                        metadata = wmMeta,
+                                        analysisCacheKey = exportSourceUri?.toString() ?: exportSource?.contentSha256,
+                                    )?.bitmap?.also {
                                         previewCandidate = it
                                         runCatching { sized.recycle() }
-                                    }
-                                } ?: sized
+                                    } ?: sized
+                                } else {
+                                    val borderLayout = FilmBorderGeometry.layout(
+                                        exportFrame,
+                                        sized.width,
+                                        sized.height,
+                                        FilmBorderGeometry.frameNumberFor(exportSource?.contentSha256),
+                                        frameCaption,
+                                        defaultEdgeLabel = exportStripEdgeLabel,
+                                    )
+                                    borderLayout?.let { layout ->
+                                        FilmBorderRenderer.render(sized, layout).also {
+                                            previewCandidate = it
+                                            runCatching { sized.recycle() }
+                                        }
+                                    } ?: sized
+                                }
                                 previewCandidate = framed
                                 phGrade = System.currentTimeMillis() - tGrade0
                                 framed
@@ -612,25 +647,45 @@ internal fun startEditorExport(
                                 } else if (exportSharpen != OutputSharpen.NONE) {
                                     Diag.w("export bitmap immutable; output sharpening skipped")
                                 }
-                                // Film border around the photo (output grows).
-                                // Frame number is stable per source, so the
-                                // cache key's source hash already covers it.
-                                val borderLayout = FilmBorderGeometry.layout(
-                                    exportFrame,
-                                    sized.width,
-                                    sized.height,
-                                    FilmBorderGeometry.frameNumberFor(
-                                        exportSource?.contentSha256,
-                                    ),
-                                    frameCaption,
-                                    defaultEdgeLabel = exportStripEdgeLabel,
-                                )
-                                val framed = borderLayout?.let { layout ->
-                                    FilmBorderRenderer.render(sized, layout).also {
+                                // Watermark / film border around the photo (output grows).
+                                val borderLayout: BorderLayout?
+                                val framed = if (!exportWatermark.isNone) {
+                                    val wmMeta = com.spectrafilm.app.watermark.WatermarkMetadataFormatter.fromExifTags(
+                                        tags = srcExif.tags,
+                                        filmName = frameStock,
+                                        lightboxFrameNumber = lightboxFrameNumber,
+                                    )
+                                    val wmRes = com.spectrafilm.app.watermark.WatermarkRenderer.render(
+                                        context = exportContext,
+                                        photo = sized,
+                                        config = exportWatermark,
+                                        metadata = wmMeta,
+                                        analysisCacheKey = exportSourceUri?.toString() ?: exportSource?.contentSha256,
+                                    )
+                                    borderLayout = wmRes?.layout?.toGainMapBorderLayoutOrNull(sized.width, sized.height)
+                                    wmRes?.bitmap?.also {
                                         previewCandidate = it
                                         runCatching { sized.recycle() }
-                                    }
-                                } ?: sized
+                                    } ?: sized
+                                } else {
+                                    val bl = FilmBorderGeometry.layout(
+                                        exportFrame,
+                                        sized.width,
+                                        sized.height,
+                                        FilmBorderGeometry.frameNumberFor(
+                                            exportSource?.contentSha256,
+                                        ),
+                                        frameCaption,
+                                        defaultEdgeLabel = exportStripEdgeLabel,
+                                    )
+                                    borderLayout = bl
+                                    bl?.let { layout ->
+                                        FilmBorderRenderer.render(sized, layout).also {
+                                            previewCandidate = it
+                                            runCatching { sized.recycle() }
+                                        }
+                                    } ?: sized
+                                }
                                 // #140: derive the Ultra HDR gain map from the
                                 // render itself, here, while the engine's float
                                 // buffer is still alive — it holds the values
@@ -740,7 +795,7 @@ internal fun startEditorExport(
                 // A framed export is not handed back as the editor preview: the preview
                 // is the photo alone, and the Frame tab paints the frame around it, so
                 // a framed bitmap there would come back with a second frame.
-                val retainedBitmap = if (!exportFrame.isNone) {
+                val retainedBitmap = if (!exportFrame.isNone || !exportWatermark.isNone) {
                     runCatching { bitmap?.recycle() }
                     null
                 } else runCatching {

@@ -227,7 +227,6 @@
     <string name="editor_export_cancel">取消导出</string>
     <string name="editor_export_rendering">正在以完整分辨率渲染…</string>
     <string name="editor_export_saved">已保存到图库</string>
-    <string name="editor_export_done">完成</string>
     <string name="editor_export_share">分享</string>
     <string name="editor_export_open">打开</string>
     <string name="editor_input_title">输入</string>

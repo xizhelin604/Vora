@@ -17,6 +17,8 @@ package com.spectrafilm.app
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -41,10 +43,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SnackbarData
+import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -259,6 +270,7 @@ internal fun VoraSmokedGlassBottomSheet(
         topStart = VoraSmokedGlassTokens.SheetTopRadius,
         topEnd = VoraSmokedGlassTokens.SheetTopRadius,
     )
+    val immersiveBars = LocalImmersiveSystemBars.current
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
@@ -270,6 +282,7 @@ internal fun VoraSmokedGlassBottomSheet(
         scrimColor = VoraSmokedGlassTokens.DarkroomScrim,
         dragHandle = null,
     ) {
+        SyncDialogWindowImmersiveBars(enabled = immersiveBars)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -452,6 +465,134 @@ internal fun VoraSmokedGlassDialog(
                         confirmButton()
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Slim Smoked Liquid Glass snackbar capsule aligned with the Editor's Grain slider pill:
+ *  - When [hazeState] is supplied (Editor darkroom canvas), reuses the exact [GrainGlassSurface]
+ *    full-capsule (`CircleShape`) translucent darkroom glass + crisp specular rim; otherwise
+ *    falls back to [VoraSmokedGlassSurface] (`CAPSULE` tier).
+ *  - Minimal single-line interior: warm-white message + `0.5dp × 14dp` low-opacity vertical
+ *    hairline divider + borderless amber text action (e.g. "打开").
+ */
+@Composable
+internal fun VoraSmokedGlassSnackbar(
+    snackbarData: SnackbarData,
+    modifier: Modifier = Modifier,
+    hazeState: dev.chrisbanes.haze.HazeState? = null,
+    backdropColor: Color = SpektraBrand.canvasNearBlack,
+) {
+    val visuals = snackbarData.visuals
+    val content: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier.padding(
+                start = 16.dp,
+                end = when {
+                    visuals.actionLabel != null -> 14.dp
+                    visuals.withDismissAction -> 10.dp
+                    else -> 16.dp
+                },
+                top = 8.dp,
+                bottom = 8.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = visuals.message,
+                color = SpektraBrand.onCanvas.copy(alpha = 0.94f),
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            visuals.actionLabel?.let { label ->
+                Box(
+                    modifier = Modifier
+                        .size(width = 0.5.dp, height = 14.dp)
+                        .background(SpektraBrand.onCanvas.copy(alpha = 0.22f)),
+                )
+                val actionInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = actionInteraction,
+                            indication = ripple(
+                                bounded = false,
+                                radius = 22.dp,
+                                color = SpektraBrand.cameraAccentAmber.copy(alpha = 0.24f),
+                            ),
+                            role = Role.Button,
+                            onClick = { snackbarData.performAction() },
+                        )
+                        .padding(horizontal = 2.dp, vertical = 1.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        color = SpektraBrand.cameraAccentAmber,
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            if (visuals.withDismissAction) {
+                val dismissInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = dismissInteraction,
+                            indication = ripple(
+                                bounded = false,
+                                radius = 16.dp,
+                                color = SpektraBrand.onCanvas.copy(alpha = 0.16f),
+                            ),
+                            role = Role.Button,
+                            onClick = { snackbarData.dismiss() },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = SpectraIcons.Cancel,
+                        contentDescription = null,
+                        tint = SpektraBrand.onCanvas.copy(alpha = 0.62f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    ProvideGrainHudDensity {
+        if (hazeState != null) {
+            GrainGlassSurface(
+                hazeState = hazeState,
+                shape = CircleShape,
+                backdropColor = backdropColor,
+                modifier = modifier.widthIn(max = 360.dp),
+            ) {
+                content()
+            }
+        } else {
+            VoraSmokedGlassSurface(
+                tier = VoraSmokedGlassTier.CAPSULE,
+                shape = CircleShape,
+                shadowElevation = 8.dp,
+                contentColor = SpektraBrand.onCanvas,
+                modifier = modifier.widthIn(max = 360.dp),
+            ) {
+                content()
             }
         }
     }

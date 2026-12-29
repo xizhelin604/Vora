@@ -232,7 +232,6 @@
     <string name="editor_export_cancel">Annuler l’export</string>
     <string name="editor_export_rendering">Rendu de l’export…</string>
     <string name="editor_export_saved">Enregistré dans la galerie</string>
-    <string name="editor_export_done">OK</string>
     <string name="editor_export_share">Partager</string>
     <string name="editor_export_open">Ouvrir</string>
     <string name="editor_input_title">Entrée</string>

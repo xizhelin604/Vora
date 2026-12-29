@@ -796,6 +796,7 @@ void print_reference_log_raw(const Profile& film, const Profile& print_profile,
 void print_develop(const Profile& print_profile, const PrintingParams& params,
                    const float* log_raw_print, int npix,
                    float* density_cmy_out) {
+    ScopedStage _t(STG_PRINT_DEVELOP);
     // OPT-IN s023 print-curve morph (develop_print_morph): rebuild the print
     // density table from the paper's parametric density_curves_model, morph it by
     // coupled gamma + developer exhaustion, and interpolate THAT table (the morph
@@ -824,6 +825,99 @@ void print_develop(const Profile& print_profile, const PrintingParams& params,
                                     print_profile.log_exposure.data(),
                                     print_profile.n_density_pts,
                                     params.density_curve_gamma, density_cmy_out);
+}
+
+bool try_print_expose_and_develop_resident(const Profile& film,
+                                           const Profile& print_profile,
+                                           const PrintingParams& params,
+                                           int width, int height) {
+    const int S = film.n_samples;
+    if (!params.allow_gpu || S != kGpuNB ||
+        params.diffusion_filter.active ||
+        params.contrast_mask.engaged() ||
+        params.gpu_raw_in != nullptr ||
+        params.gpu_raw_out != nullptr ||
+        params.raw_only ||
+        !gpu::frame_active(width, height)) {
+        return false;
+    }
+    const int n = print_profile.n_density_pts;
+    if (n < 2) return false;
+
+    std::vector<double> sens(static_cast<size_t>(S) * 3);
+    for (int l = 0; l < S; ++l) {
+        for (int k = 0; k < 3; ++k) {
+            double v = std::pow(10.0, static_cast<double>(
+                          print_profile.log_sensitivity[static_cast<size_t>(l) * 3 + k]));
+            if (std::isnan(v)) v = 0.0;
+            sens[static_cast<size_t>(l) * 3 + k] = v;
+        }
+    }
+    std::vector<float> dye, isens;
+    if (!build_gpu_print_tables(film, params, sens, &dye, &isens) ||
+        !gpu_print_self_check(film, params, sens, dye, isens)) {
+        return false;
+    }
+
+    float preflash_f[3] = {0.0f, 0.0f, 0.0f};
+    if (params.preflash_exposure > 0.0) {
+        double pf[3] = {0.0, 0.0, 0.0};
+        for (int l = 0; l < S; ++l) {
+            double light = std::pow(10.0, -static_cast<double>(film.base_density[l])) *
+                           params.preflash_illuminant[l];
+            if (std::isnan(light)) light = 0.0;
+            const double* sl = sens.data() + static_cast<size_t>(l) * 3;
+            pf[0] += light * sl[0];
+            pf[1] += light * sl[1];
+            pf[2] += light * sl[2];
+        }
+        for (int c = 0; c < 3; ++c) {
+            const double v = pf[c] * params.preflash_exposure;
+            if (!std::isfinite(v)) return false;
+            preflash_f[c] = static_cast<float>(v);
+        }
+    }
+
+    std::vector<float> paper_axis(static_cast<size_t>(n) * 3);
+    std::vector<float> paper_curve(static_cast<size_t>(n) * 3);
+    if (params.morph.active && print_profile.dc_model_n_layers > 0) {
+        apply_print_curves_morph(print_profile.dc_model_centers.data(),
+                                 print_profile.dc_model_amplitudes.data(),
+                                 print_profile.dc_model_sigmas.data(),
+                                 print_profile.dc_model_n_layers, params.morph,
+                                 print_profile.is_positive(),
+                                 print_profile.log_exposure.data(), n,
+                                 paper_curve.data());
+        for (int k = 0; k < n; ++k) {
+            const float le = print_profile.log_exposure[k];
+            for (int c = 0; c < 3; ++c) paper_axis[static_cast<size_t>(k) * 3 + c] = le;
+        }
+    } else {
+        for (int k = 0; k < n; ++k) {
+            for (int c = 0; c < 3; ++c) {
+                const float g = params.density_curve_gamma[c] != 0.0f
+                                    ? params.density_curve_gamma[c]
+                                    : 1.0f;
+                paper_axis[static_cast<size_t>(k) * 3 + c] =
+                    print_profile.log_exposure[k] / g;
+                paper_curve[static_cast<size_t>(k) * 3 + c] =
+                    print_profile.density_curves[static_cast<size_t>(k) * 3 + c];
+            }
+        }
+    }
+
+    const double mult = params.print_exposure * params.bw_exposure_correction;
+    if (!std::isfinite(params.exposure_factor_midgray) || !std::isfinite(mult)) return false;
+
+    ScopedStage _t(STG_PRINT_EXPOSE);
+    gpu::FilmingStageDiagnostics gd{};
+    const bool ok = gpu::print_expose_and_develop_resident(
+        width, height, dye.data(), isens.data(),
+        paper_axis.data(), paper_curve.data(), static_cast<uint32_t>(n),
+        static_cast<float>(params.exposure_factor_midgray),
+        static_cast<float>(mult), preflash_f, &gd);
+    if (ok) g_gpu_print_frames.fetch_add(1, std::memory_order_relaxed);
+    return ok;
 }
 
 int gpu_print_expose_state() {

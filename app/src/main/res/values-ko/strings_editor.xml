@@ -228,7 +228,6 @@
     <string name="editor_export_cancel">내보내기 취소</string>
     <string name="editor_export_rendering">내보내기 렌더링 중…</string>
     <string name="editor_export_saved">갤러리에 저장됨</string>
-    <string name="editor_export_done">완료</string>
     <string name="editor_export_share">공유</string>
     <string name="editor_export_open">열기</string>
     <string name="editor_input_title">입력</string>

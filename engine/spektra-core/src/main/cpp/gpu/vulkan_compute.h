@@ -428,10 +428,29 @@ struct FrameDiagnostics {
 bool frame_open(const double* rgb, int width, int height,
                 FrameDiagnostics* diagnostics);
 
+// Uploads width*height*3 f32 components once (chunked via bounded staging) and
+// leaves them device-resident. Safely supports frames larger than
+// maxStorageBufferRange (e.g. 12.6MP 144MB on Mali/Immortalis 128MB limit).
+bool frame_open_f32(const float* rgb, int width, int height,
+                    FrameDiagnostics* diagnostics);
+
 // Reads the resident plane back into `rgb` and closes the frame. Returns false
 // if no frame was open or the readback failed -- in which case the caller's
 // buffer is untouched and the CPU result it already holds is still valid.
 bool frame_close(double* rgb, FrameDiagnostics* diagnostics);
+
+// Reads the resident plane back into f32 `rgb` (chunked via bounded staging)
+// and closes the frame.
+bool frame_close_f32(float* rgb, FrameDiagnostics* diagnostics);
+
+// Copies the current resident front plane to the device-local aux plane
+// (GPU-to-GPU copy, zero CPU traffic). Used to preserve log_raw across develop
+// for DIR couplers, or linear RGB across blur for scanner unsharp mask.
+bool frame_snapshot_to_aux(FrameDiagnostics* diagnostics = nullptr);
+
+// Marks the device-local aux plane as no longer carrying live data so it may
+// be reused as scratch by subsequent spatial passes (e.g. resident-banded halation).
+void frame_release_aux();
 
 // Closes the frame WITHOUT reading back. For the abort path: a caller that has
 // fallen back to the CPU mid-pipeline must not leave a stale plane resident for
@@ -442,6 +461,56 @@ void frame_discard();
 // decide whether to transfer; callers use it to decide whether the GPU route is
 // still live after a pass refused.
 bool frame_active(int width, int height);
+
+struct FilmingStageDiagnostics;
+
+// Resident DIR-coupler passes (require an active resident frame + aux holding log_raw).
+bool dir_couplers_pointwise_resident(int width, int height,
+                                     const float* axis, const float* curve,
+                                     uint32_t points, const double M[9],
+                                     const double dmax[3], double shift,
+                                     bool positive_film,
+                                     FilmingStageDiagnostics* diagnostics);
+
+// Spatial DIR step 1: resident density_cmy -> resident silver @ M.
+bool dir_couplers_corr_resident(int width, int height,
+                                const double M[9], const double dmax[3],
+                                double shift, bool positive_film,
+                                FilmingStageDiagnostics* diagnostics);
+
+// Spatial DIR step 2: resident diffused correction + aux(log_raw) -> resident density_cmy.
+bool dir_couplers_apply_resident(int width, int height,
+                                 const float* axis, const float* curve,
+                                 uint32_t points,
+                                 FilmingStageDiagnostics* diagnostics);
+
+// Resident fused printing stage (enlarger 81-band integral + midgray + preflash
+// + print exposure + paper density curve interpolation via printing.comp).
+// Supports frames exceeding maxStorageBufferRange via aligned chunked bindings.
+bool print_expose_and_develop_resident(int width, int height,
+                                       const float* dye, const float* isens,
+                                       const float* paper_axis,
+                                       const float* paper_curve,
+                                       uint32_t points, float midgray,
+                                       float mult, const float preflash[3],
+                                       FilmingStageDiagnostics* diagnostics);
+
+// Resident 81-band spectral scan stage (via scan_spectral_chain.comp for fused
+// sRGB+CCTF, or scan_spectral_lin.comp for unclipped linear output RGB).
+// Supports frames exceeding maxStorageBufferRange via aligned chunked bindings.
+bool scan_spectral_resident(int width, int height,
+                            const float* dye, const float* icmf,
+                            const float* xyz2rgb, bool linear,
+                            FilmingStageDiagnostics* diagnostics);
+
+// Resident unsharp resolve: aux(original linear RGB) + amount * (aux - front(blurred)) -> front.
+bool unsharp_resident(int width, int height, double amount,
+                      FilmingStageDiagnostics* diagnostics);
+
+// Resident scan encode tail: optional CAT02 matrix + sRGB CCTF + clamp[0,1].
+bool cat02_srgb_encode_resident(int width, int height,
+                                const double Mc[9], bool apply_cctf,
+                                FilmingStageDiagnostics* diagnostics);
 
 // Filming pointwise stages on the GPU (#218; shader gpu/filming_stage.comp).
 //
@@ -524,6 +593,11 @@ bool grain_layers(const float* density_cmy, uint32_t npix, int width, int height
 // against, so a small frame exercises the chunked path. 0 (default) = the
 // device limit. Process-wide.
 void set_grain_layers_range_cap_for_testing(uint64_t bytes);
+
+// Testing only: caps the effective maxStorageBufferRange used by resident passes
+// (chunked bindings and device-resident banded halation) so a small frame on any
+// GPU exercises the Mali/Immortalis 128MB < 144MB code paths. 0 = device limit.
+void set_resident_range_cap_for_testing(uint64_t bytes);
 
 // THE EXPOSURE BRIDGE on the GPU (#222; filming_stage.comp mode 6).
 //

@@ -133,6 +133,30 @@ internal object CaptureFilmRoll {
         return _records.value.firstOrNull { it.sourceUri == sourceUri }
     }
 
+    /**
+     * Chronological 1-based film-roll sequence number for [id] (1 = oldest shot on the roll),
+     * or null when not tracked in the Lightbox. Never fabricates a frame number.
+     */
+    fun frameNumberForId(context: Context, id: String?): Int? {
+        if (id.isNullOrBlank()) return null
+        ensureLoaded(context)
+        val list = _records.value
+        val idx = list.indexOfFirst { it.id == id }
+        return if (idx >= 0) list.size - idx else null
+    }
+
+    /**
+     * Chronological 1-based film-roll sequence number for [sourceUri], or null when not tracked
+     * in the Lightbox. Never fabricates a frame number.
+     */
+    fun frameNumberForSourceUri(context: Context, sourceUri: String?): Int? {
+        if (sourceUri.isNullOrBlank()) return null
+        ensureLoaded(context)
+        val list = _records.value
+        val idx = list.indexOfFirst { it.sourceUri == sourceUri }
+        return if (idx >= 0) list.size - idx else null
+    }
+
     fun upsert(context: Context, record: CapturedPhotoRecord) {
         ensureLoaded(context)
         synchronized(lock) {

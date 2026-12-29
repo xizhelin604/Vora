@@ -136,6 +136,25 @@ SVGs, unmodified.
 - Upstream: https://github.com/google/material-design-icons
 - License: Apache License 2.0
 
+## Bundled Watermark Fonts (SIL OFL 1.1)
+
+Static subsetted font files used by the export watermark and paper-frame engine live under
+`app/src/main/assets/fonts/`, with each family's full SIL Open Font License 1.1 text preserved
+under `app/src/main/assets/fonts/licenses/`:
+
+- **Manrope** (Regular 400, SemiBold 600) — Copyright 2018 The Manrope Project Authors
+  (https://github.com/googlefonts/manrope). Licensed under the SIL Open Font License, Version 1.1
+  (`assets/fonts/licenses/manrope-OFL.txt`).
+- **Source Serif 4** (Medium Italic 500) — Copyright 2014 The Source Serif 4 Project Authors
+  (https://github.com/adobe-fonts/source-serif). Licensed under the SIL Open Font License,
+  Version 1.1 (`assets/fonts/licenses/sourceserif4-OFL.txt`).
+- **IBM Plex Mono** (Regular 400, SemiBold 600) — Copyright © 2017 IBM Corp. with Reserved Font
+  Name "Plex" (https://github.com/IBM/plex). Licensed under the SIL Open Font License,
+  Version 1.1 (`assets/fonts/licenses/ibmplexmono-OFL.txt`).
+- **Caveat** (Medium 500) — Copyright 2014 The Caveat Project Authors
+  (https://github.com/googlefonts/caveat). Licensed under the SIL Open Font License, Version 1.1
+  (`assets/fonts/licenses/caveat-OFL.txt`).
+
 ## Translations
 
 - **Simplified Chinese (zh-CN):** translated by

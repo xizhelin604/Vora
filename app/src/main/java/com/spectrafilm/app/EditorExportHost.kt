@@ -67,6 +67,7 @@ internal fun EditorExportResult(
                     snackbarHost,
                     ctx.getString(R.string.editor_export_saved),
                     actionLabel = ctx.getString(R.string.editor_export_open),
+                    autoDismissMs = 2800L,
                 ) {
                     if (!openExportedFile(ctx, published, mime)) {
                         setStatus(ctx.getString(R.string.editor_status_no_open_target))
@@ -141,43 +142,43 @@ internal fun EditorExportSheetHost(
         LaunchedEffect(Unit) {
             if (!syncedFromSettings) {
                 syncedFromSettings = true
-                val lastFrame = VoraExportFramePrefs.readLastFrame(settings)
+                val lastWatermark = VoraExportFramePrefs.readLastWatermark(settings)
                 val synced = exportVm.current.options.copy(
                     format = settings.exportFormat,
                     jpegQuality = settings.exportQuality,
                     size = ExportSize.FULL,
                     customName = "",
-                    border = lastFrame.style,
-                    frame = lastFrame.look,
+                    border = FilmBorder.NONE,
+                    frame = FrameLook(),
+                    watermark = lastWatermark,
                 )
                 exportVm.onAction(ExportAction.SetOptions(synced))
                 exportVm.onAction(ExportAction.SetKeepGps(settings.exportKeepGps))
             }
         }
-        val frameCaption = rememberVoraFrameCaption(
-            look = exportUi.options.frame,
+        val photoMetadata = rememberVoraWatermarkMetadata(
             sourceUri = sourceUri,
             filmProfile = state.filmProfile,
             sidecarMetadata = state.sourceCameraMetadata,
             presetId = state.grainPresetId,
         )
         VoraExportFrameSheet(
-            spec = exportUi.options.frameSpec,
-            onSpecChange = { nextSpec ->
-                exportVm.onAction(ExportAction.SetOptions(exportUi.options.withFrame(nextSpec)))
+            config = exportUi.options.watermark,
+            onConfigChange = { nextConfig ->
+                exportVm.onAction(ExportAction.SetOptions(exportUi.options.withWatermark(nextConfig)))
             },
             previewBitmap = preview,
-            frameCaption = frameCaption,
-            captionKnown = true,
+            photoMetadata = photoMetadata,
             exportFormat = exportUi.options.format,
             batchCount = 1,
-            onConfirmExport = { chosenSpec ->
-                exportVm.onAction(ExportAction.SetOptions(exportUi.options.withFrame(chosenSpec)))
-                VoraExportFramePrefs.saveLastFrame(settings, chosenSpec)
+            onConfirmExport = { chosenConfig ->
+                exportVm.onAction(ExportAction.SetOptions(exportUi.options.withWatermark(chosenConfig)))
+                VoraExportFramePrefs.saveLastWatermark(settings, chosenConfig)
                 exportAskingNotificationsOnce { launchEditorExport(exportPresets) }
             },
             onDismiss = { exportVm.onAction(ExportAction.CloseSheet) },
-            defaultEdgeLabel = GrainFilmLibrary.exportStripEdgeLabel(state.grainPresetId),
+            analysisCacheKey = sourceUri?.toString(),
+            alwaysShowFestive = settings.alwaysShowFestiveWatermark,
         )
     } else if (exportUi.sheetOpen) {
         val exportPresets by exportPresetVm.uiState.collectAsStateWithLifecycle()
@@ -191,13 +192,24 @@ internal fun EditorExportSheetHost(
         // sheet with the user's own edits does not overwrite them with the preset again.
         var lastUsedApplied by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(exportPresets.lastUsed) {
-            val last = exportPresets.lastUsedPreset
-            if (!lastUsedApplied && last != null) {
+            if (!lastUsedApplied) {
                 lastUsedApplied = true
-                exportVm.onAction(ExportAction.SetOptions(last.options))
-                exportVm.onAction(ExportAction.SetKeepGps(last.keepGps))
+                val last = exportPresets.lastUsedPreset
+                val lastWatermark = VoraExportFramePrefs.readLastWatermark(settings)
+                if (last != null) {
+                    exportVm.onAction(ExportAction.SetOptions(last.options.withWatermark(lastWatermark)))
+                    exportVm.onAction(ExportAction.SetKeepGps(last.keepGps))
+                } else {
+                    exportVm.onAction(ExportAction.SetOptions(exportVm.current.options.withWatermark(lastWatermark)))
+                }
             }
         }
+        val proPhotoMetadata = rememberVoraWatermarkMetadata(
+            sourceUri = sourceUri,
+            filmProfile = state.filmProfile,
+            sidecarMetadata = state.sourceCameraMetadata,
+            presetId = state.grainPresetId,
+        )
         val matchingPreset = exportPresets.presets.firstOrNull {
             it.matches(exportUi.options, exportUi.keepGps)
         }?.name
@@ -206,7 +218,8 @@ internal fun EditorExportSheetHost(
             selectedPreset = matchingPreset,
             onSelectPreset = { name ->
                 exportPresets.presets.firstOrNull { it.name == name }?.let { p ->
-                    exportVm.onAction(ExportAction.SetOptions(p.options))
+                    val currentWm = exportVm.current.options.watermark
+                    exportVm.onAction(ExportAction.SetOptions(p.options.withWatermark(currentWm)))
                     exportVm.onAction(ExportAction.SetKeepGps(p.keepGps))
                 }
             },
@@ -216,7 +229,12 @@ internal fun EditorExportSheetHost(
             },
             onDeletePreset = { name -> exportPresetVm.delete(name) },
             options = exportUi.options,
-            onOptionsChange = { exportVm.onAction(ExportAction.SetOptions(it)) },
+            onOptionsChange = { next ->
+                if (next.watermark != exportUi.options.watermark) {
+                    VoraExportFramePrefs.saveLastWatermark(settings, next.watermark)
+                }
+                exportVm.onAction(ExportAction.SetOptions(next))
+            },
             colorSpace = state.outputColorSpace,
             onColorSpaceChange = { state.outputColorSpace = it },
             cctf = state.savingCctfEncoding,
@@ -225,7 +243,7 @@ internal fun EditorExportSheetHost(
             onKeepGpsChange = { exportVm.onAction(ExportAction.SetKeepGps(it)) },
             onDismiss = { exportVm.onAction(ExportAction.CloseSheet) },
             previewBitmap = preview,
-            frameCaption = rememberFrameCaption(exportUi.options.frame, sourceUri, state.filmProfile),
+            photoMetadata = proPhotoMetadata,
             onBatchExport = if (engine != null && batchSupports(exportUi.options)) {
                 {
                     exportAskingNotificationsOnce {
@@ -247,7 +265,10 @@ internal fun EditorExportSheetHost(
             } else {
                 null
             },
-            onExport = { exportAskingNotificationsOnce { launchEditorExport(exportPresets) } },
+            onExport = {
+                VoraExportFramePrefs.saveLastWatermark(settings, exportVm.current.options.watermark)
+                exportAskingNotificationsOnce { launchEditorExport(exportPresets) }
+            },
         )
     }
 }

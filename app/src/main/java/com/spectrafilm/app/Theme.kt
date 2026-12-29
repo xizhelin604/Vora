@@ -33,7 +33,6 @@
  */
 package com.spectrafilm.app
 
-import android.os.Build
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -43,15 +42,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.remember
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-
-/** True when the platform can derive a palette from the user's wallpaper (Material You, API 31+). */
-internal val dynamicColorSupported: Boolean
-    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 /**
  * Brand surfaces that are deliberately theme-INDEPENDENT: they are the ground a photograph is
@@ -180,7 +173,12 @@ internal object SpektraBrand {
     val cameraRawBadgeBg = Color(0x38E9AA4E)
     val cameraJpgBadgeBg = Color(0x2EFFFFFF)
     val cameraShutterRing = Color(0xFFEAE5DC)
+    val cameraShutterRingWarm = Color(0xFFFFF8EC)
     val cameraShutterCore = Color(0xFFFAF7F0)
+    val cameraShutterCoreTop = Color(0xFFFFFDF8)
+    val cameraShutterCoreMid = Color(0xFFF6F1E7)
+    val cameraShutterCoreBottom = Color(0xFFE4DDD0)
+    val onAccentAmber = Color(0xFF1A1205)
     val cameraFocusReticle = Color(0xFFFFC463)
     val cameraGridLine = Color(0x45FFFFFF)
     val cameraReadyGreen = Color(0xFF6CD984)
@@ -214,6 +212,40 @@ internal object SpektraBrand {
         0xFFE0665BL, // Tungsten Coral
         0xFF7FA8E8L, // Cobalt Cool
     )
+
+    // --- Settings & About Smoked Liquid Glass grouped list tokens (always dark) ---
+    val settingsGlassBackground = Color(0xFF0A0A0C)
+    val settingsGlassCardFillTop = Color(0xF5181818)
+    val settingsGlassCardFillBottom = Color(0xF2141414)
+    val settingsGlassCardRimTop = Color(0x1FFFFFFF)       // White 12%
+    val settingsGlassCardRimBottom = Color(0x08FFFFFF)    // White 3%
+    val settingsGlassDivider = Color(0xFF262626)
+    val settingsGlassVerticalSep = Color(0xFF2E2E32)
+    val settingsGlassIconTint = Color(0xFF9A9A9A)
+    val settingsGlassTitle = Color(0xFFF2F2F5)
+    val settingsGlassBody = Color(0xFFD8D8DE)
+    val settingsGlassBodyMuted = Color(0xFFC8C8CE)
+    val settingsGlassNoticeText = Color(0xFFD2D2D8)
+    val settingsGlassSubtitle = Color(0xFF9A9A9A)
+    val settingsGlassFootnote = Color(0xFF8A8A8E)
+    val settingsGlassTopBarFallback = Color(0xD9101012)
+    val settingsGlassTopBarTint = Color(0x94121214)       // #121214 @ 58%
+    val settingsGlassTopBarHairline = Color(0x21FFFFFF)   // White ~13%
+    val settingsGlassCapsuleRimTop = Color(0x24FFFFFF)
+    val settingsGlassCapsuleRimBottom = Color(0x0AFFFFFF)
+    val settingsGlassWellBg = Color(0xCC0D0D10)
+    val settingsGlassWellBorder = Color(0x2BFFFFFF)
+    val settingsGlassThumbOff = Color(0xFFAEAEB4)
+    val settingsGlassPillBg = Color(0xFF202024)
+    val settingsGlassChipBg = Color(0xFF1F1F23)
+    val settingsGlassNoticeWellBg = Color(0xFF101012)
+    val settingsGlassNoticeWellBorder = Color(0x1CFFFFFF)
+    val settingsGlassThumbCore = Color(0xCC121110)
+    val settingsGlassRipple = Color(0x1AFFFFFF)
+    val settingsGlassRippleStrong = Color(0x1FFFFFFF)
+    val settingsGlassRailBase = Color(0x29FFFFFF)
+    val settingsGlassRailTick = Color(0x33FFFFFF)
+    val settingsGlassProgressTrack = Color(0x24FFFFFF)
 }
 
 /**
@@ -312,25 +344,19 @@ internal fun spektraDarkScheme(): ColorScheme = darkColorScheme(
 )
 
 /**
- * Wrap the whole app. [dark] comes from the user's [ThemeMode] resolved against the system setting;
- * [dynamicColor] is the user's Material You preference and is ignored below API 31.
+ * Wrap the whole app in Vora's fixed built-in darkroom amber palette ([spektraDarkScheme]).
+ * Legacy [dark] / [dynamicColor] parameters are kept for source compatibility with previews
+ * and callers while always locking the runtime UI to built-in dark + Vora amber.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SpektraTheme(
-    dark: Boolean,
-    dynamicColor: Boolean,
+    @Suppress("UNUSED_PARAMETER") dark: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val scheme = when {
-        // Capability is checked separately from the preference, so a device that cannot do
-        // Material You falls back instead of throwing, and the stored preference survives.
-        dynamicColor && dynamicColorSupported ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> spektraDarkScheme()
-        else -> spektraLightScheme()
-    }
+    val scheme = spektraDarkScheme()
     // Reduced motion (Developer options / Accessibility "Remove animations" sets the animator
     // scale to 0): slides, morphs and bounces become short fades (Pen board, "Reduced motion").
     val reduceMotion = remember(context) {

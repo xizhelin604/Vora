@@ -18,6 +18,8 @@ class HardcodedColorTest {
     private val allowed = setOf(
         "Theme.kt", // SpektraBrand: the one place literals live
         "MaterialSymbols.kt", // vector path default fill, replaced by Icon tint at draw time
+        "VoraSmokedGlass.kt", // smoked darkroom glass design tokens
+        "GrainLiquidGlass.kt", // Haze 2 liquid glass design tokens
     )
     private val literal = Regex("""\bColor\.(White|Black)\b|\bColor\(0x""")
 

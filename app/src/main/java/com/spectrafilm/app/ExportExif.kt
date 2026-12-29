@@ -8,9 +8,13 @@
 package com.spectrafilm.app
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.spectrafilm.libraw.RawDecoder
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.OutputStream
 
 /**
  * Comprehensive list of standard ExifInterface TAG_* attributes copied verbatim from the
@@ -329,4 +333,278 @@ internal fun writeExifToPath(
     outputColorSpace: OutputExifColorSpace,
 ) {
     applySourceExif(ExifInterface(path), source, outW, outH, outputColorSpace)
+}
+
+/**
+ * Tiny valid 1x1 JPEG template generated once via the platform encoder so [ExifInterface]
+ * can serialize a standards-compliant `APP1 (Exif\0\0)` segment in < 1 ms (~1-4 KB I/O)
+ * instead of rewriting an entire multi-megabyte exported JPEG file on disk.
+ */
+private val MINIMAL_EXIF_TEMPLATE_JPEG: ByteArray by lazy {
+    val tiny = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    try {
+        val baos = ByteArrayOutputStream(512)
+        check(tiny.compress(Bitmap.CompressFormat.JPEG, 80, baos)) {
+            "Could not build minimal EXIF JPEG template"
+        }
+        baos.toByteArray()
+    } finally {
+        if (!tiny.isRecycled) tiny.recycle()
+    }
+}
+
+private val EXIF_HEADER_MAGIC = byteArrayOf(
+    'E'.code.toByte(),
+    'x'.code.toByte(),
+    'i'.code.toByte(),
+    'f'.code.toByte(),
+    0,
+    0,
+)
+
+/**
+ * Serialize [source] + Spektrafilm EXIF overrides into a complete JPEG `APP1 (0xFF 0xE1)`
+ * segment (`FF E1 <len_hi> <len_lo> Exif\0\0 <TIFF payload>`) using AndroidX [ExifInterface]
+ * on a ~600-byte 1x1 JPEG template. Returns null if serialization fails so callers can fall
+ * back to [writeExifToPath].
+ */
+internal fun buildExifApp1Segment(
+    cacheDir: File,
+    source: SourceExif,
+    outW: Int,
+    outH: Int,
+    outputColorSpace: OutputExifColorSpace,
+): ByteArray? {
+    val tiny = runCatching {
+        File.createTempFile("vora-exif-seg-", ".jpg", cacheDir)
+    }.getOrNull() ?: return null
+    return try {
+        tiny.writeBytes(MINIMAL_EXIF_TEMPLATE_JPEG)
+        applySourceExif(ExifInterface(tiny.absolutePath), source, outW, outH, outputColorSpace)
+        extractExifApp1Segment(tiny.readBytes())
+    } catch (_: Throwable) {
+        null
+    } finally {
+        runCatching { tiny.delete() }
+    }
+}
+
+/** Extract the first `APP1 (Exif\0\0)` JPEG marker segment (including `FF E1 <len>`) from [jpeg]. */
+internal fun extractExifApp1Segment(jpeg: ByteArray): ByteArray? {
+    if (jpeg.size < 4 || jpeg[0] != 0xFF.toByte() || jpeg[1] != 0xD8.toByte()) return null
+    var pos = 2
+    while (pos + 4 <= jpeg.size) {
+        if (jpeg[pos] != 0xFF.toByte()) return null
+        // Skip fill 0xFF bytes per JPEG spec.
+        while (pos < jpeg.size && jpeg[pos] == 0xFF.toByte()) pos++
+        if (pos >= jpeg.size) return null
+        val marker = jpeg[pos].toInt() and 0xFF
+        pos++
+        // SOS (0xDA) or EOI (0xD9): metadata segments end here.
+        if (marker == 0xDA || marker == 0xD9) return null
+        // Standalone markers without length field (TEM / RST0..RST7).
+        if (marker == 0x01 || marker in 0xD0..0xD7) continue
+        if (pos + 2 > jpeg.size) return null
+        val segLen = ((jpeg[pos].toInt() and 0xFF) shl 8) or (jpeg[pos + 1].toInt() and 0xFF)
+        if (segLen < 2 || pos + segLen > jpeg.size) return null
+        if (marker == 0xE1 && segLen >= 8 && matchesExifMagic(jpeg, pos + 2)) {
+            val totalLen = 2 + segLen
+            val out = ByteArray(totalLen)
+            out[0] = 0xFF.toByte()
+            out[1] = 0xE1.toByte()
+            System.arraycopy(jpeg, pos, out, 2, segLen)
+            return out
+        }
+        pos += segLen
+    }
+    return null
+}
+
+private fun matchesExifMagic(bytes: ByteArray, offset: Int): Boolean {
+    if (offset + EXIF_HEADER_MAGIC.size > bytes.size) return false
+    for (i in EXIF_HEADER_MAGIC.indices) {
+        if (bytes[offset + i] != EXIF_HEADER_MAGIC[i]) return false
+    }
+    return true
+}
+
+/**
+ * Streaming [OutputStream] filter that injects a pre-built `APP1 (Exif\0\0)` segment right
+ * after `SOI (FF D8)` (and after `APP0 JFIF (FF E0)` if present) while compressing a JPEG
+ * via [Bitmap.compress], preserving `APP2` ICC color profiles and every compressed scan byte
+ * untouched with zero full-file rewrite and zero full-JPEG heap buffering.
+ */
+internal class ExifInjectingJpegOutputStream(
+    private val delegate: OutputStream,
+    private val exifApp1Segment: ByteArray,
+) : OutputStream() {
+
+    private enum class State {
+        READING_SOI,
+        SCANNING_MARKER,
+        PASS_APP0_LEN,
+        PASS_APP0_BODY,
+        READ_APP1_LEN,
+        CHECK_APP1_HEADER,
+        SKIP_OLD_EXIF_BODY,
+        PASSTHROUGH,
+    }
+
+    private var state = State.READING_SOI
+    private val headerBuf = ByteArray(10)
+    private var headerLen = 0
+    private var remaining = 0
+    private var exifInjected = false
+
+    override fun write(b: Int) {
+        if (state == State.PASSTHROUGH) {
+            delegate.write(b)
+            return
+        }
+        processByte(b.toByte())
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        if (len <= 0) return
+        if (state == State.PASSTHROUGH) {
+            delegate.write(b, off, len)
+            return
+        }
+        var i = off
+        val end = off + len
+        while (i < end && state != State.PASSTHROUGH) {
+            processByte(b[i++])
+        }
+        if (i < end) {
+            delegate.write(b, i, end - i)
+        }
+    }
+
+    private fun processByte(byte: Byte) {
+        when (state) {
+            State.READING_SOI -> {
+                headerBuf[headerLen++] = byte
+                if (headerLen == 2) {
+                    if (headerBuf[0] == 0xFF.toByte() && headerBuf[1] == 0xD8.toByte()) {
+                        delegate.write(headerBuf, 0, 2)
+                        headerLen = 0
+                        state = State.SCANNING_MARKER
+                    } else {
+                        delegate.write(headerBuf, 0, 2)
+                        headerLen = 0
+                        state = State.PASSTHROUGH
+                    }
+                }
+            }
+            State.SCANNING_MARKER -> {
+                headerBuf[headerLen++] = byte
+                if (headerLen == 2) {
+                    val m0 = headerBuf[0].toInt() and 0xFF
+                    val m1 = headerBuf[1].toInt() and 0xFF
+                    if (m0 != 0xFF) {
+                        emitExifOnce()
+                        delegate.write(headerBuf, 0, 2)
+                        headerLen = 0
+                        state = State.PASSTHROUGH
+                    } else if (m1 == 0xE0) {
+                        // APP0 JFIF must stay immediately after SOI; pass it through then inject EXIF.
+                        delegate.write(headerBuf, 0, 2)
+                        headerLen = 0
+                        state = State.PASS_APP0_LEN
+                    } else if (m1 == 0xE1) {
+                        // Existing APP1: inspect first 6 payload bytes to replace Exif or keep XMP.
+                        state = State.READ_APP1_LEN
+                    } else {
+                        // APP2 ICC_PROFILE, DQT, SOF, etc.: inject EXIF right before it.
+                        emitExifOnce()
+                        delegate.write(headerBuf, 0, 2)
+                        headerLen = 0
+                        state = State.PASSTHROUGH
+                    }
+                }
+            }
+            State.PASS_APP0_LEN -> {
+                headerBuf[headerLen++] = byte
+                if (headerLen == 2) {
+                    delegate.write(headerBuf, 0, 2)
+                    val segLen = ((headerBuf[0].toInt() and 0xFF) shl 8) or (headerBuf[1].toInt() and 0xFF)
+                    headerLen = 0
+                    remaining = (segLen - 2).coerceAtLeast(0)
+                    state = if (remaining > 0) State.PASS_APP0_BODY else State.SCANNING_MARKER
+                }
+            }
+            State.PASS_APP0_BODY -> {
+                delegate.write(byte.toInt() and 0xFF)
+                remaining--
+                if (remaining == 0) {
+                    state = State.SCANNING_MARKER
+                }
+            }
+            State.READ_APP1_LEN -> {
+                headerBuf[headerLen++] = byte
+                if (headerLen == 4) {
+                    val segLen = ((headerBuf[2].toInt() and 0xFF) shl 8) or (headerBuf[3].toInt() and 0xFF)
+                    remaining = (segLen - 2).coerceAtLeast(0)
+                    if (remaining < EXIF_HEADER_MAGIC.size) {
+                        // Too short to be Exif\0\0 -> inject our EXIF first, then pass this APP1.
+                        emitExifOnce()
+                        delegate.write(headerBuf, 0, 4)
+                        headerLen = 0
+                        state = State.PASSTHROUGH
+                    } else {
+                        state = State.CHECK_APP1_HEADER
+                    }
+                }
+            }
+            State.CHECK_APP1_HEADER -> {
+                headerBuf[headerLen++] = byte
+                remaining--
+                if (headerLen == 4 + EXIF_HEADER_MAGIC.size) {
+                    if (matchesExifMagic(headerBuf, 4)) {
+                        // Replace existing Exif APP1 with ours and discard old Exif body.
+                        emitExifOnce()
+                        headerLen = 0
+                        state = if (remaining > 0) State.SKIP_OLD_EXIF_BODY else State.PASSTHROUGH
+                    } else {
+                        // Non-Exif APP1 (e.g. XMP): emit our EXIF before it, then keep it intact.
+                        emitExifOnce()
+                        delegate.write(headerBuf, 0, headerLen)
+                        headerLen = 0
+                        state = State.PASSTHROUGH
+                    }
+                }
+            }
+            State.SKIP_OLD_EXIF_BODY -> {
+                remaining--
+                if (remaining == 0) {
+                    state = State.PASSTHROUGH
+                }
+            }
+            State.PASSTHROUGH -> delegate.write(byte.toInt() and 0xFF)
+        }
+    }
+
+    private fun emitExifOnce() {
+        if (!exifInjected) {
+            delegate.write(exifApp1Segment)
+            exifInjected = true
+        }
+    }
+
+    override fun flush() {
+        if (headerLen > 0 && state != State.PASSTHROUGH) {
+            if (!exifInjected && state != State.READING_SOI) {
+                emitExifOnce()
+            }
+            delegate.write(headerBuf, 0, headerLen)
+            headerLen = 0
+            state = State.PASSTHROUGH
+        }
+        delegate.flush()
+    }
+
+    override fun close() {
+        flush()
+        delegate.close()
+    }
 }

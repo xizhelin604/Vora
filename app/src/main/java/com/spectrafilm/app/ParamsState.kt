@@ -666,61 +666,73 @@ class ParamsState {
             gpuExport = gpuExport,
             neutralPrintFiltersFromDatabase = silverGradeFor(printOverride ?: printProfile) == null,
         ),
-        filmRender = FilmRenderingParams(
-            densityCurveGamma = filmGammaFactor,
-            grain = GrainParams(
-                active = grainActive && !skipGrainHalation,
-                // The three grain sub-layers are the colour films' model; a silver film's
-                // datasheet supports no split, so its grain is always one layer.
-                sublayersActive = grainSublayersActive && !SilverPrint.isSilverFilm(filmOverride ?: filmProfile),
-                agxParticleAreaUm2 = grainParticleAreaUm2,
-                agxParticleScale = grainParticleScale,
-                agxParticleScaleLayers = grainParticleScaleLayers,
-                densityMin = grainDensityMin,
-                uniformity = grainUniformity,
-                blur = grainBlur,
-                blurDyeCloudsUm = grainBlurDyeCloudsUm,
-                microStructure = grainMicroStructure,
-                nSubLayers = grainNSubLayers,
-            ),
-            halation = HalationParams(
-                active = halationActive && !skipGrainHalation,
-                scatterAmount = halScatterAmount,
-                scatterSpatialScale = halScatterSpatialScale,
-                halationAmount = halHalationAmount,
-                halationSpatialScale = halHalationSpatialScale,
-                scatterCoreUm = halScatterCoreUm,
-                scatterTailUm = halScatterTailUm,
-                scatterTailWeight = halScatterTailWeightPct.div100(),
-                boostEv = halBoostEv,
-                boostRange = halBoostRange,
-                protectEv = halProtectEv,
-                halationStrength = halHalationStrengthPct.div100(),
-                halationFirstSigmaUm = halFirstSigmaUm,
-                halationNBounces = halNBounces,
-                halationBounceDecay = halBounceDecay,
-                halationRenormalize = halRenormalize,
-            ),
-            dirCouplers = DirCouplersParams(
-                active = couplersActive,
-                amount = couplersAmount,
-                inhibitionSamelayer = couplersInhibitionSamelayer,
-                inhibitionInterlayer = couplersInhibitionInterlayer,
-                gammaSamelayerRgb = couplersGammaSamelayer,
-                gammaInterlayerRToGb = couplersGammaRtoGb,
-                gammaInterlayerGToRb = couplersGammaGtoRb,
-                gammaInterlayerBToRg = couplersGammaBtoRg,
-                diffusionSizeUm = couplersDiffusionSizeUm,
-                diffusionTailUm = couplersDiffusionTailUm,
-                diffusionTailWeight = couplersDiffusionTailWeight,
-            ),
-            glare = GlareParams(
-                active = glareActive,
-                percent = glarePercent,
-                roughness = glareRoughness,
-                blur = glareBlur,
-            ),
-        ),
+        filmRender = run {
+            val resolvedFilm = filmOverride ?: filmProfile
+            val isSilverFilm = SilverPrint.isSilverFilm(resolvedFilm)
+            val effectiveGrainActive =
+                grainActive && !skipGrainHalation && grainParticleAreaUm2 > 0f
+            val effectiveHalationActive =
+                halationActive && !skipGrainHalation &&
+                    (halHalationAmount > 0f || halScatterAmount > 0f)
+            val effectiveCouplersActive =
+                couplersActive && !isSilverFilm && couplersAmount > 0f &&
+                    (couplersInhibitionSamelayer != 0f || couplersInhibitionInterlayer != 0f)
+            FilmRenderingParams(
+                densityCurveGamma = filmGammaFactor,
+                grain = GrainParams(
+                    active = effectiveGrainActive,
+                    // The three grain sub-layers are the colour films' model; a silver film's
+                    // datasheet supports no split, so its grain is always one layer.
+                    sublayersActive = grainSublayersActive && !isSilverFilm,
+                    agxParticleAreaUm2 = grainParticleAreaUm2,
+                    agxParticleScale = grainParticleScale,
+                    agxParticleScaleLayers = grainParticleScaleLayers,
+                    densityMin = grainDensityMin,
+                    uniformity = grainUniformity,
+                    blur = grainBlur,
+                    blurDyeCloudsUm = grainBlurDyeCloudsUm,
+                    microStructure = grainMicroStructure,
+                    nSubLayers = grainNSubLayers,
+                ),
+                halation = HalationParams(
+                    active = effectiveHalationActive,
+                    scatterAmount = halScatterAmount,
+                    scatterSpatialScale = halScatterSpatialScale,
+                    halationAmount = halHalationAmount,
+                    halationSpatialScale = halHalationSpatialScale,
+                    scatterCoreUm = halScatterCoreUm,
+                    scatterTailUm = halScatterTailUm,
+                    scatterTailWeight = halScatterTailWeightPct.div100(),
+                    boostEv = halBoostEv,
+                    boostRange = halBoostRange,
+                    protectEv = halProtectEv,
+                    halationStrength = halHalationStrengthPct.div100(),
+                    halationFirstSigmaUm = halFirstSigmaUm,
+                    halationNBounces = halNBounces,
+                    halationBounceDecay = halBounceDecay,
+                    halationRenormalize = halRenormalize,
+                ),
+                dirCouplers = DirCouplersParams(
+                    active = effectiveCouplersActive,
+                    amount = couplersAmount,
+                    inhibitionSamelayer = couplersInhibitionSamelayer,
+                    inhibitionInterlayer = couplersInhibitionInterlayer,
+                    gammaSamelayerRgb = couplersGammaSamelayer,
+                    gammaInterlayerRToGb = couplersGammaRtoGb,
+                    gammaInterlayerGToRb = couplersGammaGtoRb,
+                    gammaInterlayerBToRg = couplersGammaBtoRg,
+                    diffusionSizeUm = couplersDiffusionSizeUm,
+                    diffusionTailUm = couplersDiffusionTailUm,
+                    diffusionTailWeight = couplersDiffusionTailWeight,
+                ),
+                glare = GlareParams(
+                    active = glareActive,
+                    percent = glarePercent,
+                    roughness = glareRoughness,
+                    blur = glareBlur,
+                ),
+            )
+        },
         printRender = PrintRenderingParams(
             densityCurveGamma = printGammaFactor,
             densityCurvesMorph = PrintCurvesMorphParams(

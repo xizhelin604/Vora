@@ -100,12 +100,62 @@ bool frame_open(const double*, int, int, FrameDiagnostics* d) {
     if (d) { *d = FrameDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
     return false;
 }
+bool frame_open_f32(const float*, int, int, FrameDiagnostics* d) {
+    if (d) { *d = FrameDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
+    return false;
+}
 bool frame_close(double*, FrameDiagnostics* d) {
     if (d) { *d = FrameDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
     return false;
 }
+bool frame_close_f32(float*, FrameDiagnostics* d) {
+    if (d) { *d = FrameDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
+    return false;
+}
+bool frame_snapshot_to_aux(FrameDiagnostics* d) {
+    if (d) { *d = FrameDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
+    return false;
+}
+void frame_release_aux() {}
 void frame_discard() {}
 bool frame_active(int, int) { return false; }
+bool dir_couplers_pointwise_resident(int, int, const float*, const float*, uint32_t,
+                                     const double*, const double*, double, bool,
+                                     FilmingStageDiagnostics* d) {
+    if (d) { *d = FilmingStageDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
+    return false;
+}
+bool dir_couplers_corr_resident(int, int, const double*, const double*, double, bool,
+                                FilmingStageDiagnostics* d) {
+    if (d) { *d = FilmingStageDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
+    return false;
+}
+bool dir_couplers_apply_resident(int, int, const float*, const float*, uint32_t,
+                                 FilmingStageDiagnostics* d) {
+    if (d) { *d = FilmingStageDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
+    return false;
+}
+bool print_expose_and_develop_resident(int, int, const float*, const float*,
+                                       const float*, const float*, uint32_t,
+                                       float, float, const float*,
+                                       FilmingStageDiagnostics* d) {
+    if (d) { *d = FilmingStageDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
+    return false;
+}
+bool scan_spectral_resident(int, int, const float*, const float*, const float*, bool,
+                            FilmingStageDiagnostics* d) {
+    if (d) { *d = FilmingStageDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
+    return false;
+}
+bool unsharp_resident(int, int, double, FilmingStageDiagnostics* d) {
+    if (d) { *d = FilmingStageDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
+    return false;
+}
+bool cat02_srgb_encode_resident(int, int, const double*, bool,
+                                FilmingStageDiagnostics* d) {
+    if (d) { *d = FilmingStageDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
+    return false;
+}
 bool filming_expose(const double*, const float*, double, uint32_t, int, int,
                     const double*, uint32_t, double, double*, float*,
                     FilmingStageDiagnostics* d) {
@@ -123,6 +173,7 @@ bool grain_layers(const float*, uint32_t, int, int, const float*, const float*,
     return false;
 }
 void set_grain_layers_range_cap_for_testing(uint64_t) {}
+void set_resident_range_cap_for_testing(uint64_t) {}
 bool exposure_log10(const double*, float*, int, int, FilmingStageDiagnostics* d) {
     if (d) { *d = FilmingStageDiagnostics{}; d->attempted = true; d->reason = "vulkan-disabled"; }
     return false;
@@ -263,6 +314,7 @@ struct Ctx {
     VkPhysicalDevice phys = VK_NULL_HANDLE;
     VkDevice device = VK_NULL_HANDLE;
     VkQueue queue = VK_NULL_HANDLE;
+    VkPipelineCache pipelineCache = VK_NULL_HANDLE;
     uint32_t queueFamily = 0;
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceMemoryProperties memoryProperties{};
@@ -323,11 +375,12 @@ struct Ctx {
     std::array<ResidentBuf, 3> fftWork{};  // A, B, twiddles+kernel spectrum
 
     // The resident frame (#220): a device-local ping-pong pair carrying the
-    // f32 interleaved plane between passes, plus the one host-visible staging
-    // buffer the single upload and single readback go through. `front` names
-    // the half holding the current image; a pass that writes flips it.
+    // f32 interleaved plane between passes, plus an optional device-local aux
+    // plane (preserving log_raw for DIR couplers or linear RGB for unsharp) and
+    // a bounded host-visible staging buffer for chunked upload/readback.
     struct FrameResidency {
         std::array<ResidentBuf, 2> plane{};
+        ResidentBuf aux;
         Buf staging;
         VkCommandPool cpool = VK_NULL_HANDLE;
         VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -336,10 +389,28 @@ struct Ctx {
         int height = 0;
         uint32_t front = 0;
         bool open = false;
+        bool auxValid = false;
     } frame;
     // filming_stage.comp (#218): four bindings again -- source, destination,
     // the tc_lut and the concatenated axis|curve table.
     Kernel filmK;
+    // Resident print kernel (reuses kPointwisePrintingSpv with 6 bindings:
+    // in, out, dye, isens, paper_axis, paper_curve) and resident scan kernel
+    // (reuses kPointwiseScanSpectralSpv with 4 bindings).
+    struct ResidentPrintKernel {
+        VkShaderModule shader = VK_NULL_HANDLE;
+        VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
+        VkPipelineLayout pl = VK_NULL_HANDLE;
+        VkPipeline pipe = VK_NULL_HANDLE;
+        VkDescriptorPool dpool = VK_NULL_HANDLE;
+        VkDescriptorSet dset = VK_NULL_HANDLE;
+        VkCommandPool cpool = VK_NULL_HANDLE;
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VkFence fence = VK_NULL_HANDLE;
+        Buf dyeB, isensB, axisB, curveB;
+        bool pipelineReady = false;
+    } resPrint;
+    Kernel resScanChain;
     // halation_scatter.comp (#206): one pipeline, eleven descriptor sets (one
     // per buffer-role permutation of the op sequence), four device-local
     // whole-frame work buffers, one mapped staging band, one frame-floats
@@ -357,6 +428,7 @@ struct Ctx {
         Buf staging;                       // host-visible, mapped: upload + readback band
         Buf frame;                         // FrameFloats (binding 27)
         std::array<ResidentBuf, 4> work{}; // src, sum, x, xT (device-local preferred)
+        ResidentBuf xblurDev;              // resident-banded scratch when frame.aux is occupied
         bool pipelineReady = false;
     } halation;
 
@@ -446,6 +518,10 @@ struct Ctx {
                             static_cast<unsigned>(properties.limits.maxStorageBufferRange >> 20));
 #endif
         vkGetDeviceQueue(device, queueFamily, 0, &queue);
+        VkPipelineCacheCreateInfo pcci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        if (vkCreatePipelineCache(device, &pcci, nullptr, &pipelineCache) != VK_SUCCESS) {
+            pipelineCache = VK_NULL_HANDLE;
+        }
         ok = true;
         return true;
     }
@@ -684,7 +760,7 @@ struct Ctx {
     // resident frame is open: the frame's planes are live between passes.
     // Fires only on a denial; returns true when it freed something.
     bool reclaimOthers(const void* requester) {
-        if (!device || frame.open || !gpu_mutex_held_by_this_thread()) return false;
+        if (!device || !gpu_mutex_held_by_this_thread()) return false;
         auto inside = [requester](const auto& obj) {
             const char* a = reinterpret_cast<const char*>(&obj);
             const char* p = static_cast<const char*>(requester);
@@ -695,27 +771,100 @@ struct Ctx {
         // rather than risk dropping the group that is actually running.
         const bool known = inside(scanFused) || inside(scanLin) || inside(grainK) ||
                            inside(glareK) || inside(maskK) || keepFft || inside(filmK) ||
+                           inside(resPrint) || inside(resScanChain) ||
                            inside(halation) || inside(pointwise) || inside(frame);
         if (!known) return false;
         const std::uint64_t before = gpu_reserved_bytes_locked();
         vkDeviceWaitIdle(device);
-        if (!inside(scanFused)) destroyKernel(scanFused);
-        if (!inside(scanLin)) destroyKernel(scanLin);
-        if (!inside(grainK)) destroyKernel(grainK);
-        if (!inside(glareK)) destroyKernel(glareK);
-        if (!inside(maskK)) destroyKernel(maskK);
+        if (!inside(scanFused)) releaseKernelBuffers(scanFused);
+        if (!inside(scanLin)) releaseKernelBuffers(scanLin);
+        if (!inside(grainK)) releaseKernelBuffers(grainK);
+        if (!inside(glareK)) releaseKernelBuffers(glareK);
+        if (!inside(maskK)) releaseKernelBuffers(maskK);
         if (!keepFft) {
-            destroyKernel(fftK);
+            releaseKernelBuffers(fftK);
             for (ResidentBuf& b : fftWork) destroyResidentBuf(b);
         }
-        if (!inside(filmK)) destroyKernel(filmK);
-        if (!inside(halation)) destroyHalation();
-        if (!inside(pointwise)) destroyPointwise();
-        if (!inside(frame)) destroyFrame();
+        if (!inside(filmK)) releaseKernelBuffers(filmK);
+        if (!inside(resPrint)) releaseResidentPrintBuffers();
+        if (!inside(resScanChain)) releaseKernelBuffers(resScanChain);
+        if (!inside(halation)) releaseHalationBuffers();
+        if (!inside(pointwise)) releasePointwiseBuffers();
+        // Never tear down the live resident frame planes while frame.open is true.
+        if (!frame.open && !inside(frame)) destroyFrame();
         const std::uint64_t after = gpu_reserved_bytes_locked();
         if (after >= before) return false;
         note_scoped_reclaim(before - after);
         return true;
+    }
+
+    // Release ONLY the grow-only GPU buffers for a kernel while preserving its
+    // compiled VkPipeline, VkShaderModule, descriptor/command pools, and fence.
+    // Returns 100% of gpu_host / gpu_device buffer reservations to the memory
+    // budget without forcing shader recompilation on the next develop/export.
+    void releaseKernelBuffers(Kernel& s) {
+        destroyBuf(s.in);
+        destroyBuf(s.out);
+        destroyBuf(s.dyeB);
+        destroyBuf(s.cmfB);
+        s.boundResident = false;
+        s.dsetDirty = true;
+    }
+
+    void releaseHalationBuffers() {
+        destroyBuf(halation.staging);
+        destroyBuf(halation.frame);
+        for (ResidentBuf& b : halation.work) destroyResidentBuf(b);
+        destroyResidentBuf(halation.xblurDev);
+    }
+
+    void releaseResidentPrintBuffers() {
+        destroyBuf(resPrint.dyeB);
+        destroyBuf(resPrint.isensB);
+        destroyBuf(resPrint.axisB);
+        destroyBuf(resPrint.curveB);
+    }
+
+    void destroyResidentPrint() {
+        if (!device) return;
+        ResidentPrintKernel& p = resPrint;
+        if (p.fence) { vkDestroyFence(device, p.fence, nullptr); p.fence = VK_NULL_HANDLE; }
+        if (p.cpool) { vkDestroyCommandPool(device, p.cpool, nullptr); p.cpool = VK_NULL_HANDLE; p.cmd = VK_NULL_HANDLE; }
+        if (p.dpool) { vkDestroyDescriptorPool(device, p.dpool, nullptr); p.dpool = VK_NULL_HANDLE; p.dset = VK_NULL_HANDLE; }
+        if (p.pipe) { vkDestroyPipeline(device, p.pipe, nullptr); p.pipe = VK_NULL_HANDLE; }
+        if (p.pl) { vkDestroyPipelineLayout(device, p.pl, nullptr); p.pl = VK_NULL_HANDLE; }
+        if (p.dsl) { vkDestroyDescriptorSetLayout(device, p.dsl, nullptr); p.dsl = VK_NULL_HANDLE; }
+        if (p.shader) { vkDestroyShaderModule(device, p.shader, nullptr); p.shader = VK_NULL_HANDLE; }
+        releaseResidentPrintBuffers();
+        p.pipelineReady = false;
+    }
+
+    void releasePointwiseBuffers() {
+        PointwiseChain& s = pointwise;
+        destroyResidentBuf(s.frameStaging);
+        for (ResidentBuf& b : s.ping) destroyResidentBuf(b);
+        destroyResidentBuf(s.staticStaging);
+        for (ResidentBuf& b : s.tables) destroyResidentBuf(b);
+        s.cachedTableBytes = {};
+        s.cachedTableKey = 0;
+    }
+
+    void releaseBuffersOnly() {
+        if (!device) return;
+        vkDeviceWaitIdle(device);
+        releaseKernelBuffers(scanFused);
+        releaseKernelBuffers(scanLin);
+        releaseKernelBuffers(grainK);
+        releaseKernelBuffers(glareK);
+        releaseKernelBuffers(maskK);
+        releaseKernelBuffers(fftK);
+        for (ResidentBuf& b : fftWork) destroyResidentBuf(b);
+        destroyFrame();
+        releaseKernelBuffers(filmK);
+        releaseResidentPrintBuffers();
+        releaseKernelBuffers(resScanChain);
+        releaseHalationBuffers();
+        releasePointwiseBuffers();
     }
 
     void destroyKernel(Kernel& s) {
@@ -742,16 +891,16 @@ struct Ctx {
             frame.cmd = VK_NULL_HANDLE;
         }
         for (ResidentBuf& b : frame.plane) destroyResidentBuf(b);
+        destroyResidentBuf(frame.aux);
         destroyBuf(frame.staging);
         frame.width = frame.height = 0;
         frame.front = 0;
         frame.open = false;
+        frame.auxValid = false;
     }
 
-    // One staging <-> plane copy, submitted and waited on. Both directions go
-    // through the same path because both are a single vkCmdCopyBuffer with the
-    // barrier that makes the write visible to whoever reads next.
-    bool frameCopy(bool toDevice, VkDeviceSize bytes) {
+    // One staging <-> plane chunk copy at `planeOffset`, submitted and waited on.
+    bool frameCopyChunk(bool toDevice, VkDeviceSize planeOffset, VkDeviceSize bytes) {
         if (vkResetCommandBuffer(frame.cmd, 0) != VK_SUCCESS) return false;
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -763,7 +912,9 @@ struct Ctx {
                              toDevice ? VK_PIPELINE_STAGE_HOST_BIT
                                       : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &pre, 0, nullptr, 0, nullptr);
-        VkBufferCopy region{0, 0, bytes};
+        VkBufferCopy region = toDevice
+                                  ? VkBufferCopy{0, planeOffset, bytes}
+                                  : VkBufferCopy{planeOffset, 0, bytes};
         if (toDevice)
             vkCmdCopyBuffer(frame.cmd, frame.staging.buf, frame.plane[frame.front].buf, 1, &region);
         else
@@ -781,6 +932,40 @@ struct Ctx {
         si.pCommandBuffers = &frame.cmd;
         if (vkQueueSubmit(queue, 1, &si, frame.fence) != VK_SUCCESS) return false;
         if (vkWaitForFences(device, 1, &frame.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return false;
+        stage_timing_note_gpu_submissions(1);
+        return vkResetFences(device, 1, &frame.fence) == VK_SUCCESS;
+    }
+
+    bool frameCopy(bool toDevice, VkDeviceSize bytes) {
+        return frameCopyChunk(toDevice, 0, bytes);
+    }
+
+    bool frameCopyFrontToAux(VkDeviceSize bytes) {
+        if (vkResetCommandBuffer(frame.cmd, 0) != VK_SUCCESS) return false;
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (vkBeginCommandBuffer(frame.cmd, &bi) != VK_SUCCESS) return false;
+        VkMemoryBarrier pre{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        pre.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        pre.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(frame.cmd,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &pre, 0, nullptr, 0, nullptr);
+        VkBufferCopy region{0, 0, bytes};
+        vkCmdCopyBuffer(frame.cmd, frame.plane[frame.front].buf, frame.aux.buf, 1, &region);
+        VkMemoryBarrier post{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        post.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        post.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(frame.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             0, 1, &post, 0, nullptr, 0, nullptr);
+        if (vkEndCommandBuffer(frame.cmd) != VK_SUCCESS) return false;
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &frame.cmd;
+        if (vkQueueSubmit(queue, 1, &si, frame.fence) != VK_SUCCESS) return false;
+        if (vkWaitForFences(device, 1, &frame.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return false;
+        stage_timing_note_gpu_submissions(1);
         return vkResetFences(device, 1, &frame.fence) == VK_SUCCESS;
     }
 
@@ -796,6 +981,8 @@ struct Ctx {
         for (ResidentBuf& b : fftWork) destroyResidentBuf(b);
         destroyFrame();
         destroyKernel(filmK);
+        destroyResidentPrint();
+        destroyKernel(resScanChain);
     }
     void destroyHalation() {
         if (!device) return;
@@ -811,6 +998,7 @@ struct Ctx {
         destroyBuf(k.staging);
         destroyBuf(k.frame);
         for (ResidentBuf& b : k.work) destroyResidentBuf(b);
+        destroyResidentBuf(k.xblurDev);
         k.pipelineReady = false;
     }
 
@@ -983,7 +1171,7 @@ bool build_scan_pipeline(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t spv
     cpci.stage.module = s.shader;
     cpci.stage.pName = "main";
     cpci.layout = s.pl;
-    if (vkCreateComputePipelines(c.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &s.pipe) != VK_SUCCESS) return false;
+    if (vkCreateComputePipelines(c.device, c.pipelineCache, 1, &cpci, nullptr, &s.pipe) != VK_SUCCESS) return false;
 
     VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4};
     VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -1239,7 +1427,7 @@ bool build_pointwise_pipelines(Ctx& c, PointwiseChainDiagnostics& diagnostics) {
         pipelineInfo.stage.module = s.shaders[stage];
         pipelineInfo.stage.pName = "main";
         pipelineInfo.layout = s.pipelineLayouts[stage];
-        if (vkCreateComputePipelines(c.device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
+        if (vkCreateComputePipelines(c.device, c.pipelineCache, 1, &pipelineInfo, nullptr,
                                      &s.pipelines[stage]) != VK_SUCCESS) {
             return false;
         }
@@ -1624,11 +1812,10 @@ bool release_resources_locked() {
     if (!c || !c->ok || !c->device) return false;
     // A caller between frame_open and frame_close owns the resident planes.
     if (c->frame.open) return false;
-    // The same teardown the failure-recovery paths use; each resets its
-    // pipelineReady/pipelinesReady latch so the next call rebuilds lazily.
-    c->destroyScan();
-    c->destroyHalation();
-    c->destroyPointwise();
+    // Release 100% of grow-only GPU buffers (returning gpu_host + gpu_device
+    // memory reservations to 0) while keeping compiled VkPipelines and
+    // VkPipelineCache warm across consecutive renders in the session.
+    c->releaseBuffersOnly();
     return true;
 }
 
@@ -1738,7 +1925,7 @@ bool cctf_encode_srgb(float* data, size_t n) {
         cpci.stage.module = shader;
         cpci.stage.pName = "main";
         cpci.layout = pl;
-        if (vkCreateComputePipelines(c.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipe) != VK_SUCCESS) break;
+        if (vkCreateComputePipelines(c.device, c.pipelineCache, 1, &cpci, nullptr, &pipe) != VK_SUCCESS) break;
 
         VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1};
         VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -1836,7 +2023,7 @@ static bool dispatch_scan(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t sp
         if (!c.ensureBuf(s.out, sliceBytes)) break;
         if (!c.ensureBuf(s.dyeB, tblBytes)) break;
         if (!c.ensureBuf(s.cmfB, tblBytes)) break;
-        if (!hadIn || !hadOut) {
+        if (!hadIn || !hadOut || s.dsetDirty) {
             VkBuffer bufs[4] = {s.in.buf, s.out.buf, s.dyeB.buf, s.cmfB.buf};
             VkDeviceSize caps[4] = {s.in.cap, s.out.cap, s.dyeB.cap, s.cmfB.cap};
             VkDescriptorBufferInfo dbi[4];
@@ -1851,6 +2038,7 @@ static bool dispatch_scan(Ctx& c, Ctx::Kernel& s, const uint32_t* spv, size_t sp
                 wds[i].pBufferInfo = &dbi[i];
             }
             vkUpdateDescriptorSets(c.device, 4, wds, 0, nullptr);
+            s.dsetDirty = false;
         }
 
         // Tables are tiny (~1 KB) and constant across slices; upload once.
@@ -2002,7 +2190,7 @@ bool contrast_mask_gain(const float* raw, float* gain, uint32_t npix,
             !c.ensureBuf(s.dyeB, gridBytes) || !c.ensureBuf(s.cmfB, gridBytes)) {
             break;
         }
-        if (!had) {
+        if (!had || s.dsetDirty) {
             VkBuffer bufs[4] = {s.in.buf, s.out.buf, s.dyeB.buf, s.cmfB.buf};
             VkDeviceSize caps[4] = {s.in.cap, s.out.cap, s.dyeB.cap, s.cmfB.cap};
             VkDescriptorBufferInfo dbi[4];
@@ -2017,6 +2205,7 @@ bool contrast_mask_gain(const float* raw, float* gain, uint32_t npix,
                 wds[i].pBufferInfo = &dbi[i];
             }
             vkUpdateDescriptorSets(c.device, 4, wds, 0, nullptr);
+            s.dsetDirty = false;
         }
         std::memcpy(s.dyeB.mapped, grid_a, static_cast<size_t>(gridBytes));
         std::memcpy(s.cmfB.mapped, grid_b, static_cast<size_t>(gridBytes));
@@ -2435,9 +2624,11 @@ bool grain_layers_and_sample(const float* density_cmy,
         return false;
     };
 
-    if (density_cmy == nullptr || density_curves == nullptr ||
-        density_curves_layers == nullptr || out_rgb == nullptr ||
-        request.cells == nullptr || points < 2)
+    const bool resident = frame_active(static_cast<int>(request.width),
+                                       static_cast<int>(request.height));
+    if (density_curves == nullptr || density_curves_layers == nullptr ||
+        request.cells == nullptr || points < 2 ||
+        (!resident && (density_cmy == nullptr || out_rgb == nullptr)))
         return give_up("null-span");
     if (request.npix == 0 || request.width == 0 || request.height == 0)
         return give_up("empty-frame");
@@ -2541,8 +2732,8 @@ bool grain_layers_and_sample(const float* density_cmy,
 
     bool ok = false;
     const char* why = "dispatch-failed";
-    // Save top-halo rows if density_cmy aliases out_rgb (<= ~144 KB).
-    const bool aliasing = (density_cmy == out_rgb);
+    // Save top-halo rows if density_cmy aliases out_rgb (<= ~144 KB). Unused in resident mode.
+    const bool aliasing = !resident && (density_cmy == out_rgb);
     std::vector<float> savedHalo;
     if (aliasing && maxRadius > 0) {
         savedHalo.resize(static_cast<size_t>(maxRadius) * W * 3u);
@@ -2652,37 +2843,39 @@ bool grain_layers_and_sample(const float* density_cmy,
                                         limits.maxComputeWorkGroupCount[1]);
             if (!layersGrid.valid || !grainGrid.valid) { bands_ok = false; break; }
 
-            // Upload only density_cmy (3 floats/px instead of 9 floats/px!).
-            const auto t_up = std::chrono::steady_clock::now();
-            {
-                float* dst = static_cast<float*>(fs.in.mapped);
-                const size_t rowFloats = static_cast<size_t>(W) * 3u;
-                if (aliasing && y0 > 0 && maxRadius > 0) {
-                    const uint32_t topHaloRows = y0 - in0;
-                    const size_t haloFloats = static_cast<size_t>(topHaloRows) * rowFloats;
-                    std::memcpy(dst, savedHalo.data(), haloFloats * sizeof(float));
-                    const size_t restFloats = static_cast<size_t>(in1 - y0) * rowFloats;
-                    std::memcpy(dst + haloFloats,
-                                density_cmy + static_cast<size_t>(y0) * rowFloats,
-                                restFloats * sizeof(float));
-                } else {
-                    const size_t totalFloats = static_cast<size_t>(inRows) * rowFloats;
-                    std::memcpy(dst,
-                                density_cmy + static_cast<size_t>(in0) * rowFloats,
-                                totalFloats * sizeof(float));
+            if (!resident) {
+                // Upload only density_cmy (3 floats/px instead of 9 floats/px!).
+                const auto t_up = std::chrono::steady_clock::now();
+                {
+                    float* dst = static_cast<float*>(fs.in.mapped);
+                    const size_t rowFloats = static_cast<size_t>(W) * 3u;
+                    if (aliasing && y0 > 0 && maxRadius > 0) {
+                        const uint32_t topHaloRows = y0 - in0;
+                        const size_t haloFloats = static_cast<size_t>(topHaloRows) * rowFloats;
+                        std::memcpy(dst, savedHalo.data(), haloFloats * sizeof(float));
+                        const size_t restFloats = static_cast<size_t>(in1 - y0) * rowFloats;
+                        std::memcpy(dst + haloFloats,
+                                    density_cmy + static_cast<size_t>(y0) * rowFloats,
+                                    restFloats * sizeof(float));
+                    } else {
+                        const size_t totalFloats = static_cast<size_t>(inRows) * rowFloats;
+                        std::memcpy(dst,
+                                    density_cmy + static_cast<size_t>(in0) * rowFloats,
+                                    totalFloats * sizeof(float));
+                    }
+                    // Before overwriting out_rgb[y0..y0+rows), preserve the trailing maxRadius
+                    // rows needed as top halo for the next band when aliasing in place.
+                    if (aliasing && maxRadius > 0 && (y0 + rows) < H) {
+                        const uint32_t saveFrom = (y0 + rows) > maxRadius ? (y0 + rows - maxRadius) : 0u;
+                        const uint32_t saveCnt = (y0 + rows) - saveFrom;
+                        std::memcpy(savedHalo.data(),
+                                    density_cmy + static_cast<size_t>(saveFrom) * rowFloats,
+                                    static_cast<size_t>(saveCnt) * rowFloats * sizeof(float));
+                    }
                 }
-                // Before overwriting out_rgb[y0..y0+rows), preserve the trailing maxRadius
-                // rows needed as top halo for the next band when aliasing in place.
-                if (aliasing && maxRadius > 0 && (y0 + rows) < H) {
-                    const uint32_t saveFrom = (y0 + rows) > maxRadius ? (y0 + rows - maxRadius) : 0u;
-                    const uint32_t saveCnt = (y0 + rows) - saveFrom;
-                    std::memcpy(savedHalo.data(),
-                                density_cmy + static_cast<size_t>(saveFrom) * rowFloats,
-                                static_cast<size_t>(saveCnt) * rowFloats * sizeof(float));
-                }
+                d.upload_ms += std::chrono::duration<double, std::milli>(
+                                   std::chrono::steady_clock::now() - t_up).count();
             }
-            d.upload_ms += std::chrono::duration<double, std::milli>(
-                               std::chrono::steady_clock::now() - t_up).count();
 
             FusedFilmPush fpush{};
             fpush.npix = inNpix;
@@ -2711,6 +2904,27 @@ bool grain_layers_and_sample(const float* density_cmy,
                 bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
                 if (vkBeginCommandBuffer(gs.cmd, &bi) != VK_SUCCESS) break;
 
+                if (resident) {
+                    // Device-to-device copy of input band (with halo) from resident plane.
+                    VkMemoryBarrier pre{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                    pre.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+                    pre.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                    vkCmdPipelineBarrier(gs.cmd,
+                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         0, 1, &pre, 0, nullptr, 0, nullptr);
+                    VkBufferCopy inRegion{static_cast<VkDeviceSize>(in0) * cmyRowBytes, 0,
+                                          static_cast<VkDeviceSize>(inRows) * cmyRowBytes};
+                    vkCmdCopyBuffer(gs.cmd, c.frame.plane[c.frame.front].buf, fs.in.buf, 1, &inRegion);
+                    VkMemoryBarrier post{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                    post.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    post.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                    vkCmdPipelineBarrier(gs.cmd,
+                                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                         0, 1, &post, 0, nullptr, 0, nullptr);
+                }
+
                 // Pass 1: density_cmy -> 9 sublayer densities in gs.in (on GPU).
                 vkCmdBindPipeline(gs.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fs.pipe);
                 vkCmdBindDescriptorSets(gs.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fs.pl, 0, 1,
@@ -2736,12 +2950,34 @@ bool grain_layers_and_sample(const float* density_cmy,
                                    sizeof(GrainPush), &gpush);
                 vkCmdDispatch(gs.cmd, grainGrid.groups_x, grainGrid.groups_y, 1);
 
+                if (resident) {
+                    // Device-to-device copy of output band directly into resident back plane.
+                    VkMemoryBarrier preOut{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                    preOut.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+                    preOut.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                    vkCmdPipelineBarrier(gs.cmd,
+                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         0, 1, &preOut, 0, nullptr, 0, nullptr);
+                    VkBufferCopy outRegion{0, static_cast<VkDeviceSize>(y0) * outRowBytes,
+                                           static_cast<VkDeviceSize>(rows) * outRowBytes};
+                    vkCmdCopyBuffer(gs.cmd, gs.out.buf, c.frame.plane[c.frame.front ^ 1u].buf, 1, &outRegion);
+                    VkMemoryBarrier postOut{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                    postOut.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    postOut.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                    vkCmdPipelineBarrier(gs.cmd,
+                                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                         0, 1, &postOut, 0, nullptr, 0, nullptr);
+                }
+
                 if (vkEndCommandBuffer(gs.cmd) != VK_SUCCESS) break;
                 VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
                 si.commandBufferCount = 1;
                 si.pCommandBuffers = &gs.cmd;
                 if (vkQueueSubmit(c.queue, 1, &si, gs.fence) != VK_SUCCESS) break;
                 if (vkWaitForFences(c.device, 1, &gs.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) break;
+                stage_timing_note_gpu_submissions(1);
                 if (vkResetFences(c.device, 1, &gs.fence) != VK_SUCCESS) break;
                 bands_ok = true;
             } while (false);
@@ -2749,21 +2985,24 @@ bool grain_layers_and_sample(const float* density_cmy,
                             std::chrono::steady_clock::now() - t_gpu).count();
             if (!bands_ok) break;
 
-            const auto t_back = std::chrono::steady_clock::now();
-            {
-                const size_t nout = static_cast<size_t>(bandNpix) * 3u;
-                const float* outp = static_cast<const float*>(gs.out.mapped);
-                float* dst = out_rgb + static_cast<size_t>(y0) * W * 3u;
-                parallel_for(0, static_cast<int>(nout), [&](int lo, int hi) {
-                    std::memcpy(dst + lo, outp + lo,
-                                static_cast<size_t>(hi - lo) * sizeof(float));
-                });
+            if (!resident) {
+                const auto t_back = std::chrono::steady_clock::now();
+                {
+                    const size_t nout = static_cast<size_t>(bandNpix) * 3u;
+                    const float* outp = static_cast<const float*>(gs.out.mapped);
+                    float* dst = out_rgb + static_cast<size_t>(y0) * W * 3u;
+                    parallel_for(0, static_cast<int>(nout), [&](int lo, int hi) {
+                        std::memcpy(dst + lo, outp + lo,
+                                    static_cast<size_t>(hi - lo) * sizeof(float));
+                    });
+                }
+                d.readback_ms += std::chrono::duration<double, std::milli>(
+                                     std::chrono::steady_clock::now() - t_back).count();
             }
-            d.readback_ms += std::chrono::duration<double, std::milli>(
-                                 std::chrono::steady_clock::now() - t_back).count();
             ++bands;
         }
         if (!bands_ok) break;
+        if (resident) c.frame.front ^= 1u;
         d.slices = bands;
         uint32_t got = 0;
         std::memcpy(&got, gs.cmfB.mapped, sizeof(uint32_t));
@@ -2776,18 +3015,57 @@ bool grain_layers_and_sample(const float* density_cmy,
         return give_up(why);
     }
     d.engaged = true;
-    d.reason = "fused";
+    d.reason = resident ? "resident-fused" : "fused";
     if (diagnostics) *diagnostics = d;
     return true;
 }
 
-// --- frame residency (#220) -------------------------------------------------
+// --- frame residency (#220, extended in perf phase 2 for >128MB frames) -----
 namespace {
 
-// Allocate (or reuse) the ping-pong pair, the staging buffer and the one-off
-// command objects. Device-local and HOST_VISIBLE-shunning for the planes, for
-// the reason findPreferredMemType documents: on a unified-memory phone every
-// type is DEVICE_LOCAL and the first match is the host-coherent one.
+constexpr VkDeviceSize kFrameStagingCapBytes = 32ull << 20;  // 32 MiB bounded staging
+
+static std::atomic<uint64_t> g_resident_range_cap{0};
+
+uint64_t effective_resident_range(const VkPhysicalDeviceLimits& limits) {
+    const uint64_t cap = g_resident_range_cap.load(std::memory_order_relaxed);
+    const uint64_t dev = limits.maxStorageBufferRange;
+    return (cap > 0 && cap < dev) ? cap : dev;
+}
+
+uint64_t gcd_u64(uint64_t a, uint64_t b) {
+    while (b != 0) {
+        const uint64_t t = a % b;
+        a = b;
+        b = t;
+    }
+    return a ? a : 1;
+}
+
+// Compute the largest chunk element count whose byte size fits within
+// `maxStorageBufferRange` AND whose byte stride is a multiple of
+// `minStorageBufferOffsetAlignment` (so every chunk binds cleanly at offset).
+uint32_t aligned_resident_chunk_elems(uint64_t totalElems, uint64_t elemBytes,
+                                      const VkPhysicalDeviceLimits& limits,
+                                      uint64_t extraElemAlign = 64u,
+                                      uint64_t hardElemCap = 0u) {
+    if (totalElems == 0 || elemBytes == 0) return 0;
+    const uint64_t maxByRange = effective_resident_range(limits) / elemBytes;
+    if (maxByRange == 0) return 0;
+    const uint64_t offAlign = std::max<uint64_t>(1u, limits.minStorageBufferOffsetAlignment);
+    const uint64_t elemOffAlign = offAlign / gcd_u64(offAlign, elemBytes);
+    const uint64_t step = (elemOffAlign / gcd_u64(elemOffAlign, extraElemAlign)) * extraElemAlign;
+    uint64_t cap = maxByRange;
+    if (hardElemCap > 0 && hardElemCap < cap) cap = hardElemCap;
+    if (totalElems <= cap) return static_cast<uint32_t>(totalElems);
+    const uint64_t aligned = (cap / step) * step;
+    if (aligned == 0) return 0;
+    return static_cast<uint32_t>(aligned);
+}
+
+// Allocate (or reuse) the ping-pong pair, the bounded staging buffer and the
+// one-off command objects. Device-local and HOST_VISIBLE-shunning for the
+// planes so mobile GPUs use GPU-private memory bandwidth.
 bool ensure_frame(Ctx& c, int width, int height) {
     const uint64_t comps = static_cast<uint64_t>(width) * height * 3;
     const VkDeviceSize bytes = comps * sizeof(float);
@@ -2803,7 +3081,8 @@ bool ensure_frame(Ctx& c, int width, int height) {
                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
             return false;
     }
-    if (!c.ensureBuf(c.frame.staging, bytes)) return false;
+    const VkDeviceSize stageBytes = std::min<VkDeviceSize>(bytes, kFrameStagingCapBytes);
+    if (!c.ensureBuf(c.frame.staging, stageBytes)) return false;
     if (c.frame.cpool == VK_NULL_HANDLE) {
         VkCommandPoolCreateInfo cpci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         cpci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -2821,10 +3100,23 @@ bool ensure_frame(Ctx& c, int width, int height) {
     return true;
 }
 
-}  // namespace
+bool ensure_frame_aux(Ctx& c) {
+    if (!c.frame.open) return false;
+    const uint64_t comps = static_cast<uint64_t>(c.frame.width) * c.frame.height * 3;
+    const VkDeviceSize bytes = comps * sizeof(float);
+    constexpr VkBufferUsageFlags kUsage =
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+        VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    PointwiseChainDiagnostics unused{};
+    return c.ensureResidentBuf(c.frame.aux, bytes, kUsage,
+                               VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                               VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                               /*persistentMap=*/false, unused,
+                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+}
 
-bool frame_open(const double* rgb, int width, int height,
-                FrameDiagnostics* diagnostics) {
+bool frame_open_impl(const double* rgb_f64, const float* rgb_f32, int width, int height,
+                     FrameDiagnostics* diagnostics) {
     FrameDiagnostics d{};
     d.attempted = true;
     auto give_up = [&](const char* reason) {
@@ -2832,7 +3124,8 @@ bool frame_open(const double* rgb, int width, int height,
         if (diagnostics) *diagnostics = d;
         return false;
     };
-    if (rgb == nullptr || width <= 0 || height <= 0) return give_up("invalid-request");
+    if (((rgb_f64 == nullptr) == (rgb_f32 == nullptr)) || width <= 0 || height <= 0)
+        return give_up("invalid-request");
     const uint64_t comps = static_cast<uint64_t>(width) * height * 3;
     if (comps > UINT32_MAX) return give_up("frame-too-large");
 
@@ -2840,24 +3133,44 @@ bool frame_open(const double* rgb, int width, int height,
     Ctx& c = ctx();
     if (!c.ok) return give_up("gpu-unavailable");
     if (c.frame.open) return give_up("already-open");
-    if (comps * sizeof(float) > c.properties.limits.maxStorageBufferRange)
+    // Ensure at least one aligned pixel chunk can bind inside maxStorageBufferRange.
+    if (aligned_resident_chunk_elems(static_cast<uint64_t>(width) * height, 12u,
+                                     c.properties.limits) == 0)
         return give_up("buffer-too-large");
 
     const auto t0 = std::chrono::steady_clock::now();
     if (!ensure_frame(c, width, height)) { c.destroyFrame(); return give_up("allocation-failed"); }
     c.frame.front = 0;
-    {
+    c.frame.auxValid = false;
+
+    const uint64_t stageComps = std::max<uint64_t>(
+        1u, static_cast<uint64_t>(c.frame.staging.cap / sizeof(float)));
+    for (uint64_t off = 0; off < comps; off += stageComps) {
+        const uint64_t n = std::min<uint64_t>(stageComps, comps - off);
         float* dst = static_cast<float*>(c.frame.staging.mapped);
-        parallel_for(0, static_cast<int>(comps), [&](int lo, int hi) {
-            for (int i = lo; i < hi; ++i) {
-                const double v = rgb[i];
-                dst[i] = std::isfinite(v) ? static_cast<float>(v) : 0.0f;
-            }
-        });
-    }
-    if (!c.frameCopy(/*toDevice=*/true, comps * sizeof(float))) {
-        c.destroyFrame();
-        return give_up("upload-failed");
+        if (rgb_f64) {
+            const double* src = rgb_f64 + off;
+            parallel_for(0, static_cast<int>(n), [&](int lo, int hi) {
+                for (int i = lo; i < hi; ++i) {
+                    const double v = src[i];
+                    dst[i] = std::isfinite(v) ? static_cast<float>(v) : 0.0f;
+                }
+            });
+        } else {
+            const float* src = rgb_f32 + off;
+            parallel_for(0, static_cast<int>(n), [&](int lo, int hi) {
+                for (int i = lo; i < hi; ++i) {
+                    const float v = src[i];
+                    dst[i] = std::isfinite(v) ? v : 0.0f;
+                }
+            });
+        }
+        if (!c.frameCopyChunk(/*toDevice=*/true,
+                              static_cast<VkDeviceSize>(off) * sizeof(float),
+                              static_cast<VkDeviceSize>(n) * sizeof(float))) {
+            c.destroyFrame();
+            return give_up("upload-failed");
+        }
     }
     c.frame.width = width;
     c.frame.height = height;
@@ -2870,7 +3183,7 @@ bool frame_open(const double* rgb, int width, int height,
     return true;
 }
 
-bool frame_close(double* rgb, FrameDiagnostics* diagnostics) {
+bool frame_close_impl(double* rgb_f64, float* rgb_f32, FrameDiagnostics* diagnostics) {
     FrameDiagnostics d{};
     d.attempted = true;
     auto give_up = [&](const char* reason) {
@@ -2878,7 +3191,7 @@ bool frame_close(double* rgb, FrameDiagnostics* diagnostics) {
         if (diagnostics) *diagnostics = d;
         return false;
     };
-    if (rgb == nullptr) return give_up("invalid-request");
+    if ((rgb_f64 == nullptr) == (rgb_f32 == nullptr)) return give_up("invalid-request");
 
     std::lock_guard<GpuMutex> lk(gpu_mutex());
     Ctx& c = ctx();
@@ -2886,23 +3199,90 @@ bool frame_close(double* rgb, FrameDiagnostics* diagnostics) {
     const uint64_t comps =
         static_cast<uint64_t>(c.frame.width) * c.frame.height * 3;
     const auto t0 = std::chrono::steady_clock::now();
-    if (!c.frameCopy(/*toDevice=*/false, comps * sizeof(float))) {
-        c.frame.open = false;
-        return give_up("readback-failed");
-    }
-    {
+    const uint64_t stageComps = std::max<uint64_t>(
+        1u, static_cast<uint64_t>(c.frame.staging.cap / sizeof(float)));
+    for (uint64_t off = 0; off < comps; off += stageComps) {
+        const uint64_t n = std::min<uint64_t>(stageComps, comps - off);
+        if (!c.frameCopyChunk(/*toDevice=*/false,
+                              static_cast<VkDeviceSize>(off) * sizeof(float),
+                              static_cast<VkDeviceSize>(n) * sizeof(float))) {
+            c.frame.open = false;
+            c.frame.auxValid = false;
+            return give_up("readback-failed");
+        }
         const float* src = static_cast<const float*>(c.frame.staging.mapped);
-        parallel_for(0, static_cast<int>(comps), [&](int lo, int hi) {
-            for (int i = lo; i < hi; ++i) rgb[i] = static_cast<double>(src[i]);
-        });
+        if (rgb_f64) {
+            double* dst = rgb_f64 + off;
+            parallel_for(0, static_cast<int>(n), [&](int lo, int hi) {
+                for (int i = lo; i < hi; ++i) dst[i] = static_cast<double>(src[i]);
+            });
+        } else {
+            float* dst = rgb_f32 + off;
+            parallel_for(0, static_cast<int>(n), [&](int lo, int hi) {
+                std::memcpy(dst + lo, src + lo, static_cast<size_t>(hi - lo) * sizeof(float));
+            });
+        }
     }
     c.frame.open = false;
+    c.frame.auxValid = false;
     d.ms = std::chrono::duration<double, std::milli>(
                std::chrono::steady_clock::now() - t0).count();
     d.engaged = true;
     d.reason = "";
     if (diagnostics) *diagnostics = d;
     return true;
+}
+
+}  // namespace
+
+bool frame_open(const double* rgb, int width, int height,
+                FrameDiagnostics* diagnostics) {
+    return frame_open_impl(rgb, nullptr, width, height, diagnostics);
+}
+
+bool frame_open_f32(const float* rgb, int width, int height,
+                    FrameDiagnostics* diagnostics) {
+    return frame_open_impl(nullptr, rgb, width, height, diagnostics);
+}
+
+bool frame_close(double* rgb, FrameDiagnostics* diagnostics) {
+    return frame_close_impl(rgb, nullptr, diagnostics);
+}
+
+bool frame_close_f32(float* rgb, FrameDiagnostics* diagnostics) {
+    return frame_close_impl(nullptr, rgb, diagnostics);
+}
+
+bool frame_snapshot_to_aux(FrameDiagnostics* diagnostics) {
+    FrameDiagnostics d{};
+    d.attempted = true;
+    auto give_up = [&](const char* reason) {
+        d.reason = reason;
+        if (diagnostics) *diagnostics = d;
+        return false;
+    };
+    std::lock_guard<GpuMutex> lk(gpu_mutex());
+    Ctx& c = ctx();
+    if (!c.ok || !c.frame.open) return give_up("not-open");
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!ensure_frame_aux(c)) return give_up("allocation-failed");
+    const VkDeviceSize bytes =
+        static_cast<VkDeviceSize>(c.frame.width) * c.frame.height * 3u * sizeof(float);
+    if (!c.frameCopyFrontToAux(bytes)) return give_up("copy-failed");
+    c.frame.auxValid = true;
+    d.ms = std::chrono::duration<double, std::milli>(
+               std::chrono::steady_clock::now() - t0).count();
+    d.engaged = true;
+    d.reason = "";
+    if (diagnostics) *diagnostics = d;
+    return true;
+}
+
+void frame_release_aux() {
+    std::lock_guard<GpuMutex> lk(gpu_mutex());
+    Ctx& c = ctx();
+    if (!c.ok) return;
+    c.frame.auxValid = false;
 }
 
 void frame_discard() {
@@ -2913,6 +3293,7 @@ void frame_discard() {
     // buffer here -- but it must stop being ADVERTISED, or the next frame reads
     // a stale image as if it were its own input.
     c.frame.open = false;
+    c.frame.auxValid = false;
 }
 
 bool frame_active(int width, int height) {
@@ -2955,8 +3336,13 @@ constexpr uint32_t kFilmModeUnsharp = 5u;
 constexpr uint32_t kFilmModeLog10 = 6u;
 constexpr uint32_t kFilmModeLayers = 7u;
 constexpr uint32_t kFilmModeSubC = 8u;
-constexpr uint32_t kFilmFlagPositive = 2u;
+constexpr uint32_t kFilmModeDirPointwise = 9u;
+constexpr uint32_t kFilmModeDirCorr = 10u;
+constexpr uint32_t kFilmModeDirApply = 11u;
+constexpr uint32_t kFilmModeCat02Srgb = 12u;
 constexpr uint32_t kFilmFlagLog10 = 1u;
+constexpr uint32_t kFilmFlagPositive = 2u;
+constexpr uint32_t kFilmFlagCctfEncode = 4u;
 
 // One dispatch, four buffers, one upload and one readback. Both entry points
 // funnel through here because they differ only in which table they carry and
@@ -3012,6 +3398,11 @@ struct FilmingStageRun {
     // MODE_LAYERS hands over ONE contiguous table (the axis followed by the
     // layer curves) rather than two halves of equal length.
     bool curve_single_block = false;
+    // Resident DIR / unsharp modes bind frame.aux as binding 2 (or swap src with aux).
+    bool bind_aux_as_binding2 = false;
+    bool swap_src_with_aux = false;
+    // MODE_MAX reduction result accumulated across all chunks (optional).
+    double* max_out = nullptr;
     double* dst_f64 = nullptr;         // exactly one of these two
     float* dst_f32 = nullptr;
 };
@@ -3026,38 +3417,32 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
     };
 
     if (r.npix == 0) return give_up("empty-frame");
-    // MODE_EXPOSE needs the tc_lut and MODE_DEVELOP needs the curves; the two
-    // boost modes need NEITHER -- MODE_MAX only writes partial maxima into the
-    // table buffer and MODE_BOOST carries its scalars in the push block. An
-    // unconditional "a table must be present" check refused them both.
     const bool needs_table = r.mode == kFilmModeExpose || r.mode == kFilmModeDevelop ||
                              r.mode == kFilmModeMix || r.mode == kFilmModeUnsharp ||
-                             r.mode == kFilmModeLayers;
-    if (needs_table && r.tc_count == 0 && r.curve_count == 0)
+                             r.mode == kFilmModeLayers ||
+                             r.mode == kFilmModeDirPointwise ||
+                             r.mode == kFilmModeDirCorr ||
+                             r.mode == kFilmModeDirApply ||
+                             r.mode == kFilmModeCat02Srgb;
+    if (needs_table && !r.bind_aux_as_binding2 && r.tc_count == 0 && r.curve_count == 0)
         return give_up("null-table");
 
     std::lock_guard<GpuMutex> lk(gpu_mutex());
     Ctx& c = ctx();
     if (!c.ok) return give_up("gpu-unavailable");
 
-    // RESIDENT when the frame is open and this is its geometry. The host
-    // pointers are then ignored, which is the whole point: no upload, no
-    // readback, no f64 <-> f32 conversion.
     const uint64_t geom_elems = r.npix_is_components
                                    ? static_cast<uint64_t>(r.width) * r.height * 3
                                    : static_cast<uint64_t>(r.width) * r.height;
-    // MODE_LAYERS writes npix*9, which is not the frame's shape, so it can never
-    // BE the resident plane -- it is the grain sampler's input buffer instead.
     const bool frame_shaped = r.mode != kFilmModeLayers;
     const bool resident = frame_shaped && c.frame.open && r.width > 0 && r.height > 0 &&
                           c.frame.width == r.width && c.frame.height == r.height &&
                           geom_elems == r.npix;
-    // MODE_MAX produces its answer in the table buffer, not in the plane, so it
-    // is the one mode with no destination at all.
+    if ((r.bind_aux_as_binding2 || r.swap_src_with_aux) && (!resident || !c.frame.auxValid))
+        return give_up("no-aux");
+
     const bool writes_plane = r.mode != kFilmModeMax;
-    // The blend modes read their destination as well as write it, so the
-    // resident pair cannot ping-pong: `a` and `out` are the same half.
-    const bool in_place = r.mode == kFilmModeUnsharp;
+    const bool in_place = (r.mode == kFilmModeUnsharp) && !r.bind_aux_as_binding2;
     if (!resident) {
         if ((r.src_f64 == nullptr) == (r.src_f32 == nullptr)) return give_up("bad-source");
         if (writes_plane && (r.dst_f64 == nullptr) == (r.dst_f32 == nullptr))
@@ -3067,19 +3452,27 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
     const VkPhysicalDeviceLimits& limits = c.properties.limits;
     Ctx::Kernel& s = c.filmK;
 
-    const PointwiseDispatchGrid grid =
-        plan_pointwise_dispatch(r.npix, limits.maxComputeWorkGroupCount[0],
-                                limits.maxComputeWorkGroupCount[1]);
-    if (!grid.valid) return give_up("dispatch-too-large");
+    const uint64_t elemBytes = r.npix_is_components ? sizeof(float) : (3u * sizeof(float));
+    uint32_t chunkElems = r.npix;
+    if (resident) {
+        chunkElems = aligned_resident_chunk_elems(r.npix, elemBytes, limits, 64u);
+        if (chunkElems == 0) return give_up("buffer-too-large");
+    } else {
+        const size_t comps = r.npix_is_components ? static_cast<size_t>(r.npix)
+                                                  : static_cast<size_t>(r.npix) * 3;
+        const size_t dstComps = r.dst_elems ? r.dst_elems : comps;
+        const VkDeviceSize planeBytes = static_cast<VkDeviceSize>(comps) * sizeof(float);
+        const VkDeviceSize dstBytes = static_cast<VkDeviceSize>(dstComps) * sizeof(float);
+        if (planeBytes > limits.maxStorageBufferRange ||
+            dstBytes > limits.maxStorageBufferRange)
+            return give_up("buffer-too-large");
+    }
 
-    const size_t comps = r.npix_is_components ? static_cast<size_t>(r.npix)
-                                              : static_cast<size_t>(r.npix) * 3;
-    const size_t dstComps = r.dst_elems ? r.dst_elems : comps;
-    const VkDeviceSize planeBytes = static_cast<VkDeviceSize>(comps) * sizeof(float);
-    const VkDeviceSize dstBytes = static_cast<VkDeviceSize>(dstComps) * sizeof(float);
-    // The layout has four bindings and every one must be backed, so the table
-    // the active mode does not use still gets a minimal buffer rather than a
-    // null descriptor.
+    const PointwiseDispatchGrid firstGrid =
+        plan_pointwise_dispatch(chunkElems, limits.maxComputeWorkGroupCount[0],
+                                limits.maxComputeWorkGroupCount[1]);
+    if (!firstGrid.valid) return give_up("dispatch-too-large");
+
     const VkDeviceSize tblABytes =
         r.tc_count ? static_cast<VkDeviceSize>(r.tc_count) * sizeof(float) : 16;
     VkDeviceSize tblBBytes = 16;
@@ -3087,15 +3480,24 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
         const size_t halves = r.curve_single_block ? 1u : 2u;
         tblBBytes = static_cast<VkDeviceSize>(r.curve_count) * halves * sizeof(float);
     }
-    if (r.table_b_floats_min) {
+    if (r.mode == kFilmModeMax) {
+        const VkDeviceSize want =
+            static_cast<VkDeviceSize>(firstGrid.total_groups) * sizeof(float);
+        if (want > tblBBytes) tblBBytes = want;
+    } else if (r.table_b_floats_min) {
         const VkDeviceSize want =
             static_cast<VkDeviceSize>(r.table_b_floats_min) * sizeof(float);
         if (want > tblBBytes) tblBBytes = want;
     }
-    if (planeBytes > limits.maxStorageBufferRange ||
-        dstBytes > limits.maxStorageBufferRange ||
-        tblABytes > limits.maxStorageBufferRange)
+    if ((!r.bind_aux_as_binding2 && tblABytes > limits.maxStorageBufferRange) ||
+        tblBBytes > limits.maxStorageBufferRange)
         return give_up("buffer-too-large");
+
+    const size_t comps = r.npix_is_components ? static_cast<size_t>(r.npix)
+                                              : static_cast<size_t>(r.npix) * 3;
+    const size_t dstComps = r.dst_elems ? r.dst_elems : comps;
+    const VkDeviceSize planeBytes = static_cast<VkDeviceSize>(comps) * sizeof(float);
+    const VkDeviceSize dstBytes = static_cast<VkDeviceSize>(dstComps) * sizeof(float);
 
     bool ok = false;
     do {
@@ -3112,33 +3514,8 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
             if (!c.ensureBuf(s.in, planeBytes)) break;
             if (!c.ensureBuf(s.out, dstBytes)) break;
         }
-        if (!c.ensureBuf(s.dyeB, tblABytes)) break;
+        if (!r.bind_aux_as_binding2 && !c.ensureBuf(s.dyeB, tblABytes)) break;
         if (!c.ensureBuf(s.cmfB, tblBBytes)) break;
-        // The descriptor set is rewritten whenever the buffers it names change,
-        // and switching between the resident planes and the mapped pair changes
-        // them, so residency is part of the condition.
-        if (!hadIn || !hadOut || !hadA || !hadB || resident != s.boundResident || s.dsetDirty) {
-            VkBuffer inBuf = resident ? c.frame.plane[c.frame.front].buf : s.in.buf;
-            VkBuffer outBuf = resident ? c.frame.plane[c.frame.front ^ 1u].buf : s.out.buf;
-            VkDeviceSize inCap = resident ? c.frame.plane[c.frame.front].cap : s.in.cap;
-            VkDeviceSize outCap = resident ? c.frame.plane[c.frame.front ^ 1u].cap : s.out.cap;
-            VkBuffer bufs[4] = {inBuf, outBuf, s.dyeB.buf, s.cmfB.buf};
-            VkDeviceSize caps[4] = {inCap, outCap, s.dyeB.cap, s.cmfB.cap};
-            VkDescriptorBufferInfo dbi[4];
-            VkWriteDescriptorSet wds[4];
-            for (uint32_t i = 0; i < 4; ++i) {
-                dbi[i] = VkDescriptorBufferInfo{bufs[i], 0, caps[i]};
-                wds[i] = VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-                wds[i].dstSet = s.dset;
-                wds[i].dstBinding = i;
-                wds[i].descriptorCount = 1;
-                wds[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-                wds[i].pBufferInfo = &dbi[i];
-            }
-            vkUpdateDescriptorSets(c.device, 4, wds, 0, nullptr);
-            s.boundResident = resident;
-            s.dsetDirty = false;
-        }
 
         const auto t_up = std::chrono::steady_clock::now();
         if (!resident) {
@@ -3154,7 +3531,7 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
             }
         }
         {
-            if (r.tc_count) {
+            if (!r.bind_aux_as_binding2 && r.tc_count) {
                 float* tc = static_cast<float*>(s.dyeB.mapped);
                 const double* srcTable = r.second_f64 ? r.second_f64 : r.tc_table;
                 parallel_for(0, static_cast<int>(r.tc_count), [&](int lo, int hi) {
@@ -3173,28 +3550,86 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
         d.upload_ms = std::chrono::duration<double, std::milli>(
                           std::chrono::steady_clock::now() - t_up).count();
 
-        FilmingStagePush push{};
-        push.npix = r.npix;
-        push.groups_x = grid.groups_x;
-        push.total_groups = grid.total_groups;
-        push.mode = r.mode;
-        push.flags = r.flags;
-        push.L = r.L;
-        push.n = r.n;
-        push.exp_mult = r.exp_mult;
-        push.src_gain = r.src_gain;
-        push.raw_x0 = r.raw_x0;
-        push.inv_max_raw = r.inv_max_raw;
-        push.boost_scale = r.boost_scale;
-        push.boost_a = r.boost_a;
-        push.mix_amount = r.mix_amount;
-        push.sub_c0 = r.sub_c[0];
-        push.sub_c1 = r.sub_c[1];
-        push.sub_c2 = r.sub_c[2];
+        if (!resident && (!hadIn || !hadOut || !hadA || !hadB || s.boundResident || s.dsetDirty)) {
+            VkBuffer bufs[4] = {s.in.buf, s.out.buf, s.dyeB.buf, s.cmfB.buf};
+            VkDeviceSize caps[4] = {s.in.cap, s.out.cap, s.dyeB.cap, s.cmfB.cap};
+            VkDescriptorBufferInfo dbi[4];
+            VkWriteDescriptorSet wds[4];
+            for (uint32_t i = 0; i < 4; ++i) {
+                dbi[i] = VkDescriptorBufferInfo{bufs[i], 0, caps[i]};
+                wds[i] = VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                wds[i].dstSet = s.dset;
+                wds[i].dstBinding = i;
+                wds[i].descriptorCount = 1;
+                wds[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                wds[i].pBufferInfo = &dbi[i];
+            }
+            vkUpdateDescriptorSets(c.device, 4, wds, 0, nullptr);
+            s.boundResident = false;
+            s.dsetDirty = false;
+        }
 
-        const auto t_gpu = std::chrono::steady_clock::now();
+        double maxAcc = 0.0;
         bool dispatch_ok = true;
-        do {
+        const auto t_gpu = std::chrono::steady_clock::now();
+        for (uint32_t e0 = 0; e0 < r.npix && dispatch_ok; e0 += chunkElems) {
+            const uint32_t n = std::min(chunkElems, r.npix - e0);
+            const PointwiseDispatchGrid grid =
+                plan_pointwise_dispatch(n, limits.maxComputeWorkGroupCount[0],
+                                        limits.maxComputeWorkGroupCount[1]);
+            if (!grid.valid) { dispatch_ok = false; break; }
+
+            if (resident) {
+                const VkDeviceSize byteOff = static_cast<VkDeviceSize>(e0) * elemBytes;
+                const VkDeviceSize byteRange = static_cast<VkDeviceSize>(n) * elemBytes;
+                VkBuffer frontBuf = c.frame.plane[c.frame.front].buf;
+                VkBuffer backBuf = c.frame.plane[c.frame.front ^ 1u].buf;
+                VkBuffer inBuf = r.swap_src_with_aux ? c.frame.aux.buf : frontBuf;
+                VkBuffer outBuf = in_place ? frontBuf : backBuf;
+                VkBuffer b2Buf = r.bind_aux_as_binding2
+                                     ? (r.swap_src_with_aux ? frontBuf : c.frame.aux.buf)
+                                     : s.dyeB.buf;
+                VkDeviceSize b2Off = r.bind_aux_as_binding2 ? byteOff : 0;
+                VkDeviceSize b2Range = r.bind_aux_as_binding2 ? byteRange : s.dyeB.cap;
+                VkDescriptorBufferInfo dbi[4] = {
+                    VkDescriptorBufferInfo{inBuf, byteOff, byteRange},
+                    VkDescriptorBufferInfo{outBuf, byteOff, byteRange},
+                    VkDescriptorBufferInfo{b2Buf, b2Off, b2Range},
+                    VkDescriptorBufferInfo{s.cmfB.buf, 0, s.cmfB.cap},
+                };
+                VkWriteDescriptorSet wds[4];
+                for (uint32_t i = 0; i < 4; ++i) {
+                    wds[i] = VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                    wds[i].dstSet = s.dset;
+                    wds[i].dstBinding = i;
+                    wds[i].descriptorCount = 1;
+                    wds[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    wds[i].pBufferInfo = &dbi[i];
+                }
+                vkUpdateDescriptorSets(c.device, 4, wds, 0, nullptr);
+                s.boundResident = true;
+                s.dsetDirty = true;
+            }
+
+            FilmingStagePush push{};
+            push.npix = n;
+            push.groups_x = grid.groups_x;
+            push.total_groups = grid.total_groups;
+            push.mode = r.mode;
+            push.flags = r.flags;
+            push.L = r.L;
+            push.n = r.n;
+            push.exp_mult = r.exp_mult;
+            push.src_gain = r.src_gain;
+            push.raw_x0 = r.raw_x0;
+            push.inv_max_raw = r.inv_max_raw;
+            push.boost_scale = r.boost_scale;
+            push.boost_a = r.boost_a;
+            push.mix_amount = r.mix_amount;
+            push.sub_c0 = r.sub_c[0];
+            push.sub_c1 = r.sub_c[1];
+            push.sub_c2 = r.sub_c[2];
+
             if (vkResetCommandBuffer(s.cmd, 0) != VK_SUCCESS) { dispatch_ok = false; break; }
             VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -3211,17 +3646,25 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
             si.pCommandBuffers = &s.cmd;
             if (vkQueueSubmit(c.queue, 1, &si, s.fence) != VK_SUCCESS) { dispatch_ok = false; break; }
             if (vkWaitForFences(c.device, 1, &s.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) { dispatch_ok = false; break; }
+            stage_timing_note_gpu_submissions(1);
             if (vkResetFences(c.device, 1, &s.fence) != VK_SUCCESS) { dispatch_ok = false; break; }
-        } while (false);
+
+            if (r.mode == kFilmModeMax && r.max_out) {
+                const float* partial = static_cast<const float*>(s.cmfB.mapped);
+                if (!partial) { dispatch_ok = false; break; }
+                for (uint32_t g = 0; g < grid.total_groups; ++g) {
+                    const double v = static_cast<double>(partial[g]);
+                    if (v > maxAcc) maxAcc = v;
+                }
+            }
+        }
         d.gpu_ms = std::chrono::duration<double, std::milli>(
                        std::chrono::steady_clock::now() - t_gpu).count();
         if (!dispatch_ok) break;
+        if (r.mode == kFilmModeMax && r.max_out) *r.max_out = maxAcc;
 
         const auto t_back = std::chrono::steady_clock::now();
         if (resident) {
-            // The result is the new front. Nothing crosses the bus. MODE_MAX
-            // wrote no plane, so it must leave the front alone or the next pass
-            // would read the stale half.
             if (writes_plane && !in_place) c.frame.front ^= 1u;
         } else if (writes_plane) {
             const float* src = static_cast<const float*>(s.out.mapped);
@@ -3249,6 +3692,75 @@ bool run_filming_stage(const FilmingStageRun& r, FilmingStageDiagnostics* diagno
     return true;
 }
 
+bool build_resident_print_pipeline(Ctx& c) {
+    Ctx::ResidentPrintKernel& p = c.resPrint;
+    if (p.pipelineReady) return true;
+    if (sizeof(PointwisePrintPush) > c.properties.limits.maxPushConstantsSize) return false;
+    VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    smci.codeSize = sizeof(kPointwisePrintingSpv);
+    smci.pCode = kPointwisePrintingSpv;
+    if (vkCreateShaderModule(c.device, &smci, nullptr, &p.shader) != VK_SUCCESS) return false;
+
+    std::array<VkDescriptorSetLayoutBinding, 6> bindings{};
+    for (uint32_t i = 0; i < 6; ++i) {
+        bindings[i].binding = i;
+        bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        bindings[i].descriptorCount = 1;
+        bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo dslci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    dslci.bindingCount = 6;
+    dslci.pBindings = bindings.data();
+    if (vkCreateDescriptorSetLayout(c.device, &dslci, nullptr, &p.dsl) != VK_SUCCESS) return false;
+
+    VkPushConstantRange pcr{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PointwisePrintPush)};
+    VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    plci.setLayoutCount = 1;
+    plci.pSetLayouts = &p.dsl;
+    plci.pushConstantRangeCount = 1;
+    plci.pPushConstantRanges = &pcr;
+    if (vkCreatePipelineLayout(c.device, &plci, nullptr, &p.pl) != VK_SUCCESS) return false;
+
+    VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    cpci.stage.module = p.shader;
+    cpci.stage.pName = "main";
+    cpci.layout = p.pl;
+    if (vkCreateComputePipelines(c.device, c.pipelineCache, 1, &cpci, nullptr, &p.pipe) != VK_SUCCESS)
+        return false;
+
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6};
+    VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    dpci.maxSets = 1;
+    dpci.poolSizeCount = 1;
+    dpci.pPoolSizes = &ps;
+    if (vkCreateDescriptorPool(c.device, &dpci, nullptr, &p.dpool) != VK_SUCCESS) return false;
+
+    VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    dsai.descriptorPool = p.dpool;
+    dsai.descriptorSetCount = 1;
+    dsai.pSetLayouts = &p.dsl;
+    if (vkAllocateDescriptorSets(c.device, &dsai, &p.dset) != VK_SUCCESS) return false;
+
+    VkCommandPoolCreateInfo cmdpci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    cmdpci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    cmdpci.queueFamilyIndex = c.queueFamily;
+    if (vkCreateCommandPool(c.device, &cmdpci, nullptr, &p.cpool) != VK_SUCCESS) return false;
+
+    VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    cbai.commandPool = p.cpool;
+    cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cbai.commandBufferCount = 1;
+    if (vkAllocateCommandBuffers(c.device, &cbai, &p.cmd) != VK_SUCCESS) return false;
+
+    VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    if (vkCreateFence(c.device, &fci, nullptr, &p.fence) != VK_SUCCESS) return false;
+
+    p.pipelineReady = true;
+    return true;
+}
+
 }  // namespace
 
 bool filming_expose(const double* rgb_f64, const float* rgb_f32, double gain,
@@ -3263,6 +3775,24 @@ bool filming_expose(const double* rgb_f64, const float* rgb_f32, double gain,
             diagnostics->reason = "invalid-request";
         }
         return false;
+    }
+    const bool resident = frame_active(width, height);
+    if (resident) {
+        FilmingStageRun r;
+        r.mode = kFilmModeExpose;
+        // When resident, out_log_raw != nullptr OR (out_raw == nullptr && out_log_raw != nullptr)
+        // signals fused log10; callers pass a non-null sentinel or out_log_raw for fused mode.
+        r.flags = out_log_raw ? kFilmFlagLog10 : 0u;
+        r.npix = npix;
+        r.width = width;
+        r.height = height;
+        r.src_gain = static_cast<float>(gain);
+        r.tc_table = tc_lut;
+        r.tc_count = static_cast<size_t>(tc_edge) * tc_edge * 3;
+        r.L = static_cast<int32_t>(tc_edge);
+        r.n = 2;
+        r.exp_mult = static_cast<float>(exposure_multiplier);
+        return run_filming_stage(r, diagnostics);
     }
     uint64_t maxRange = 0;
     {
@@ -3464,6 +3994,10 @@ static std::atomic<uint64_t> g_grain_layers_range_cap{0};
 
 void set_grain_layers_range_cap_for_testing(uint64_t bytes) {
     g_grain_layers_range_cap.store(bytes, std::memory_order_relaxed);
+}
+
+void set_resident_range_cap_for_testing(uint64_t bytes) {
+    g_resident_range_cap.store(bytes, std::memory_order_relaxed);
 }
 
 bool grain_layers(const float* density_cmy, uint32_t npix, int width, int height,
@@ -3670,10 +4204,8 @@ bool highlight_boost(double* rgb, int width, int height, double boost_ev,
     const bool resident = frame_active(width, height);
     if (!resident && rgb == nullptr) return give_up("invalid-request");
 
-    // PASS 1: per-workgroup maxima. The source is a COMPONENT plane here, so
-    // npix carries the component count and the geometry is deliberately not the
-    // frame's -- MODE_MAX and MODE_BOOST are 1-D over components, matching the
-    // CPU's np.max over the whole (h, w, 3) array.
+    // PASS 1: per-workgroup maxima (accumulated across all chunks in run_filming_stage).
+    double max_raw = 0.0;
     const uint32_t groups = (comps + 63u) / 64u;
     FilmingStageRun mx;
     mx.mode = kFilmModeMax;
@@ -3683,34 +4215,14 @@ bool highlight_boost(double* rgb, int width, int height, double boost_ev,
     mx.height = height;
     mx.src_f64 = resident ? nullptr : rgb;
     mx.src_f32 = nullptr;
-    // MODE_MAX writes into binding 3 and reads nothing from binding 2, but every
-    // binding must still be backed.
     mx.curve_count = 0;
     mx.table_b_floats_min = groups;
     mx.n = 2;
     mx.L = 2;
-    // The destination is unused by MODE_MAX, but the run insists on exactly one
-    // being named; in the resident case it flips the front, which this pass must
-    // NOT do, so the flip is suppressed by the mode below.
+    mx.max_out = &max_raw;
     mx.dst_f32 = nullptr;
     mx.dst_f64 = nullptr;
     if (!run_filming_stage(mx, &d)) return give_up(d.reason);
-
-    // The maximum of the partial maxima, in f64 and on the host, exactly as
-    // apply_highlight_boost computes it. Order does not matter: max is
-    // associative and commutative, so this is the same number the serial CPU
-    // scan produces regardless of how the workgroups divided the plane.
-    double max_raw = 0.0;
-    {
-        std::lock_guard<GpuMutex> lk(gpu_mutex());
-        Ctx& c = ctx();
-        const float* partial = static_cast<const float*>(c.filmK.cmfB.mapped);
-        if (partial == nullptr) return give_up("dispatch-failed");
-        for (uint32_t g = 0; g < groups; ++g) {
-            const double v = static_cast<double>(partial[g]);
-            if (v > max_raw) max_raw = v;
-        }
-    }
     if (!(max_raw > 0.0)) return give_up("inactive");   // the CPU's zero branch
 
     // Every scalar the map needs, derived in f64 -- verbatim from
@@ -3743,6 +4255,501 @@ bool highlight_boost(double* rgb, int width, int height, double boost_ev,
     bp.boost_scale = static_cast<float>(k * max_raw);
     bp.boost_a = static_cast<float>(a);
     if (!run_filming_stage(bp, &d)) return give_up(d.reason);
+    if (diagnostics) *diagnostics = d;
+    return true;
+}
+
+bool dir_couplers_pointwise_resident(int width, int height,
+                                     const float* axis, const float* curve,
+                                     uint32_t points, const double M[9],
+                                     const double dmax[3], double shift,
+                                     bool positive_film,
+                                     FilmingStageDiagnostics* diagnostics) {
+    FilmingStageDiagnostics d{};
+    d.attempted = true;
+    auto give_up = [&](const char* reason) {
+        d.reason = reason;
+        if (diagnostics) *diagnostics = d;
+        return false;
+    };
+    if (width <= 0 || height <= 0 || !axis || !curve || !M || !dmax || points < 2)
+        return give_up("invalid-request");
+    if (!frame_active(width, height)) return give_up("not-resident");
+    const uint64_t npix64 = static_cast<uint64_t>(width) * height;
+    if (npix64 == 0 || npix64 * 3 > UINT32_MAX) return give_up("frame-too-large");
+
+    // Pack [axis(n*3) | curve(n*3) | meta(16)] into one contiguous buffer.
+    const size_t n3 = static_cast<size_t>(points) * 3u;
+    std::vector<float> table(n3 * 2u + 16u, 0.0f);
+    for (size_t i = 0; i < n3; ++i) {
+        if (!std::isfinite(axis[i]) || !std::isfinite(curve[i]))
+            return give_up("nonfinite-curve");
+        table[i] = axis[i];
+        table[n3 + i] = curve[i];
+    }
+    float* meta = table.data() + n3 * 2u;
+    for (int i = 0; i < 9; ++i) {
+        if (!std::isfinite(M[i])) return give_up("invalid-request");
+        meta[i] = static_cast<float>(M[i]);
+    }
+    for (int c = 0; c < 3; ++c) {
+        if (!std::isfinite(dmax[c])) return give_up("invalid-request");
+        meta[9 + c] = static_cast<float>(dmax[c]);
+    }
+    if (!std::isfinite(shift)) return give_up("invalid-request");
+    meta[12] = static_cast<float>(shift);
+    meta[13] = positive_film ? 1.0f : 0.0f;
+
+    FilmingStageRun r;
+    r.mode = kFilmModeDirPointwise;
+    r.npix = static_cast<uint32_t>(npix64);
+    r.width = width;
+    r.height = height;
+    r.curve_axis = table.data();
+    r.curve_count = table.size();
+    r.curve_single_block = true;
+    r.bind_aux_as_binding2 = true;
+    r.L = 2;
+    r.n = static_cast<int32_t>(points);
+    return run_filming_stage(r, diagnostics);
+}
+
+bool dir_couplers_corr_resident(int width, int height,
+                                const double M[9], const double dmax[3],
+                                double shift, bool positive_film,
+                                FilmingStageDiagnostics* diagnostics) {
+    FilmingStageDiagnostics d{};
+    d.attempted = true;
+    auto give_up = [&](const char* reason) {
+        d.reason = reason;
+        if (diagnostics) *diagnostics = d;
+        return false;
+    };
+    if (width <= 0 || height <= 0 || !M || !dmax) return give_up("invalid-request");
+    if (!frame_active(width, height)) return give_up("not-resident");
+    const uint64_t npix64 = static_cast<uint64_t>(width) * height;
+    if (npix64 == 0 || npix64 * 3 > UINT32_MAX) return give_up("frame-too-large");
+
+    float meta[16] = {};
+    for (int i = 0; i < 9; ++i) {
+        if (!std::isfinite(M[i])) return give_up("invalid-request");
+        meta[i] = static_cast<float>(M[i]);
+    }
+    for (int c = 0; c < 3; ++c) {
+        if (!std::isfinite(dmax[c])) return give_up("invalid-request");
+        meta[9 + c] = static_cast<float>(dmax[c]);
+    }
+    if (!std::isfinite(shift)) return give_up("invalid-request");
+    meta[12] = static_cast<float>(shift);
+    meta[13] = positive_film ? 1.0f : 0.0f;
+
+    FilmingStageRun r;
+    r.mode = kFilmModeDirCorr;
+    r.npix = static_cast<uint32_t>(npix64);
+    r.width = width;
+    r.height = height;
+    r.curve_axis = meta;
+    r.curve_count = 16;
+    r.curve_single_block = true;
+    r.L = 2;
+    r.n = 2;
+    return run_filming_stage(r, diagnostics);
+}
+
+bool dir_couplers_apply_resident(int width, int height,
+                                 const float* axis, const float* curve,
+                                 uint32_t points,
+                                 FilmingStageDiagnostics* diagnostics) {
+    FilmingStageDiagnostics d{};
+    d.attempted = true;
+    auto give_up = [&](const char* reason) {
+        d.reason = reason;
+        if (diagnostics) *diagnostics = d;
+        return false;
+    };
+    if (width <= 0 || height <= 0 || !axis || !curve || points < 2)
+        return give_up("invalid-request");
+    if (!frame_active(width, height)) return give_up("not-resident");
+    const uint64_t npix64 = static_cast<uint64_t>(width) * height;
+    if (npix64 == 0 || npix64 * 3 > UINT32_MAX) return give_up("frame-too-large");
+    const size_t n3 = static_cast<size_t>(points) * 3u;
+    for (size_t i = 0; i < n3; ++i) {
+        if (!std::isfinite(axis[i]) || !std::isfinite(curve[i]))
+            return give_up("nonfinite-curve");
+    }
+
+    FilmingStageRun r;
+    r.mode = kFilmModeDirApply;
+    r.npix = static_cast<uint32_t>(npix64);
+    r.width = width;
+    r.height = height;
+    r.curve_axis = axis;
+    r.curve_values = curve;
+    r.curve_count = n3;
+    r.bind_aux_as_binding2 = true;
+    r.L = 2;
+    r.n = static_cast<int32_t>(points);
+    return run_filming_stage(r, diagnostics);
+}
+
+bool unsharp_resident(int width, int height, double amount,
+                      FilmingStageDiagnostics* diagnostics) {
+    FilmingStageDiagnostics d{};
+    d.attempted = true;
+    auto give_up = [&](const char* reason) {
+        d.reason = reason;
+        if (diagnostics) *diagnostics = d;
+        return false;
+    };
+    if (width <= 0 || height <= 0 || !std::isfinite(amount))
+        return give_up("invalid-request");
+    const uint64_t comps64 = static_cast<uint64_t>(width) * height * 3u;
+    if (comps64 == 0 || comps64 > UINT32_MAX) return give_up("frame-too-large");
+    if (!frame_active(width, height)) return give_up("not-resident");
+
+    FilmingStageRun r;
+    r.mode = kFilmModeUnsharp;
+    r.npix = static_cast<uint32_t>(comps64);
+    r.npix_is_components = true;
+    r.width = width;
+    r.height = height;
+    r.mix_amount = static_cast<float>(amount);
+    r.bind_aux_as_binding2 = true;
+    r.swap_src_with_aux = true;  // src = aux(orig), tc_lut = front(blurred), dst = back
+    r.L = 2;
+    r.n = 2;
+    return run_filming_stage(r, diagnostics);
+}
+
+bool cat02_srgb_encode_resident(int width, int height,
+                                const double Mc[9], bool apply_cctf,
+                                FilmingStageDiagnostics* diagnostics) {
+    FilmingStageDiagnostics d{};
+    d.attempted = true;
+    auto give_up = [&](const char* reason) {
+        d.reason = reason;
+        if (diagnostics) *diagnostics = d;
+        return false;
+    };
+    if (width <= 0 || height <= 0 || (apply_cctf && !Mc))
+        return give_up("invalid-request");
+    const uint64_t npix64 = static_cast<uint64_t>(width) * height;
+    if (npix64 == 0 || npix64 * 3 > UINT32_MAX) return give_up("frame-too-large");
+    if (!frame_active(width, height)) return give_up("not-resident");
+
+    float mat[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+    if (apply_cctf) {
+        for (int i = 0; i < 9; ++i) {
+            if (!std::isfinite(Mc[i])) return give_up("invalid-request");
+            mat[i] = static_cast<float>(Mc[i]);
+        }
+    }
+    FilmingStageRun r;
+    r.mode = kFilmModeCat02Srgb;
+    r.flags = apply_cctf ? kFilmFlagCctfEncode : 0u;
+    r.npix = static_cast<uint32_t>(npix64);
+    r.width = width;
+    r.height = height;
+    r.curve_axis = mat;
+    r.curve_count = 12;
+    r.curve_single_block = true;
+    r.L = 2;
+    r.n = 2;
+    return run_filming_stage(r, diagnostics);
+}
+
+bool print_expose_and_develop_resident(int width, int height,
+                                       const float* dye, const float* isens,
+                                       const float* paper_axis,
+                                       const float* paper_curve,
+                                       uint32_t points, float midgray,
+                                       float mult, const float preflash[3],
+                                       FilmingStageDiagnostics* diagnostics) {
+    FilmingStageDiagnostics d{};
+    d.attempted = true;
+    auto give_up = [&](const char* reason) {
+        d.reason = reason;
+        if (diagnostics) *diagnostics = d;
+        return false;
+    };
+    if (width <= 0 || height <= 0 || !dye || !isens || !paper_axis ||
+        !paper_curve || !preflash || points < 2 ||
+        !std::isfinite(midgray) || !std::isfinite(mult))
+        return give_up("invalid-request");
+    for (int i = 0; i < 81 * 3; ++i) {
+        if (!std::isfinite(dye[i]) || !std::isfinite(isens[i]))
+            return give_up("nonfinite-table");
+    }
+    const size_t n3 = static_cast<size_t>(points) * 3u;
+    for (size_t i = 0; i < n3; ++i) {
+        if (!std::isfinite(paper_axis[i]) || !std::isfinite(paper_curve[i]))
+            return give_up("nonfinite-curve");
+    }
+    for (uint32_t row = 1; row < points; ++row) {
+        for (int ch = 0; ch < 3; ++ch) {
+            if (!(paper_axis[static_cast<size_t>(row - 1) * 3u + ch] <
+                  paper_axis[static_cast<size_t>(row) * 3u + ch]))
+                return give_up("non-monotonic-axis");
+        }
+    }
+    for (int ch = 0; ch < 3; ++ch) {
+        if (!std::isfinite(preflash[ch])) return give_up("invalid-request");
+    }
+
+    std::lock_guard<GpuMutex> lk(gpu_mutex());
+    Ctx& c = ctx();
+    if (!c.ok) return give_up("gpu-unavailable");
+    if (!c.frame.open || c.frame.width != width || c.frame.height != height)
+        return give_up("not-resident");
+    d.resident = true;
+
+    const uint64_t npix64 = static_cast<uint64_t>(width) * height;
+    if (npix64 == 0 || npix64 * 3 > UINT32_MAX) return give_up("frame-too-large");
+    const uint32_t npix = static_cast<uint32_t>(npix64);
+    const VkPhysicalDeviceLimits& limits = c.properties.limits;
+    const uint32_t chunkPix = aligned_resident_chunk_elems(npix, 12u, limits, 64u);
+    if (chunkPix == 0) return give_up("buffer-too-large");
+
+    const VkDeviceSize specBytes = 81u * 3u * sizeof(float);
+    const VkDeviceSize curveBytes = static_cast<VkDeviceSize>(n3) * sizeof(float);
+    if (curveBytes > limits.maxStorageBufferRange) return give_up("buffer-too-large");
+
+    Ctx::ResidentPrintKernel& p = c.resPrint;
+    bool ok = false;
+    do {
+        if (!build_resident_print_pipeline(c)) break;
+        if (!c.ensureBuf(p.dyeB, specBytes) ||
+            !c.ensureBuf(p.isensB, specBytes) ||
+            !c.ensureBuf(p.axisB, curveBytes) ||
+            !c.ensureBuf(p.curveB, curveBytes))
+            break;
+
+        const auto t_up = std::chrono::steady_clock::now();
+        std::memcpy(p.dyeB.mapped, dye, static_cast<size_t>(specBytes));
+        std::memcpy(p.isensB.mapped, isens, static_cast<size_t>(specBytes));
+        std::memcpy(p.axisB.mapped, paper_axis, static_cast<size_t>(curveBytes));
+        std::memcpy(p.curveB.mapped, paper_curve, static_cast<size_t>(curveBytes));
+        d.upload_ms = std::chrono::duration<double, std::milli>(
+                          std::chrono::steady_clock::now() - t_up).count();
+
+        const VkBuffer inBuf = c.frame.plane[c.frame.front].buf;
+        const VkBuffer outBuf = c.frame.plane[c.frame.front ^ 1u].buf;
+        bool dispatch_ok = true;
+        const auto t_gpu = std::chrono::steady_clock::now();
+        for (uint32_t p0 = 0; p0 < npix && dispatch_ok; p0 += chunkPix) {
+            const uint32_t n = std::min(chunkPix, npix - p0);
+            const PointwiseDispatchGrid grid =
+                plan_pointwise_dispatch(n, limits.maxComputeWorkGroupCount[0],
+                                        limits.maxComputeWorkGroupCount[1]);
+            if (!grid.valid) { dispatch_ok = false; break; }
+            const VkDeviceSize off = static_cast<VkDeviceSize>(p0) * 12u;
+            const VkDeviceSize range = static_cast<VkDeviceSize>(n) * 12u;
+            VkDescriptorBufferInfo dbi[6] = {
+                {inBuf, off, range},
+                {outBuf, off, range},
+                {p.dyeB.buf, 0, p.dyeB.cap},
+                {p.isensB.buf, 0, p.isensB.cap},
+                {p.axisB.buf, 0, p.axisB.cap},
+                {p.curveB.buf, 0, p.curveB.cap},
+            };
+            VkWriteDescriptorSet wds[6];
+            for (uint32_t i = 0; i < 6; ++i) {
+                wds[i] = VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                wds[i].dstSet = p.dset;
+                wds[i].dstBinding = i;
+                wds[i].descriptorCount = 1;
+                wds[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                wds[i].pBufferInfo = &dbi[i];
+            }
+            vkUpdateDescriptorSets(c.device, 6, wds, 0, nullptr);
+
+            PointwisePrintPush push{};
+            push.npix = n;
+            push.groupsX = grid.groups_x;
+            push.totalGroups = grid.total_groups;
+            push.curvePoints = static_cast<int32_t>(points);
+            push.midgray = midgray;
+            push.exposureMultiplier = mult;
+            push.preflash[0] = preflash[0];
+            push.preflash[1] = preflash[1];
+            push.preflash[2] = preflash[2];
+
+            if (vkResetCommandBuffer(p.cmd, 0) != VK_SUCCESS) { dispatch_ok = false; break; }
+            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            if (vkBeginCommandBuffer(p.cmd, &bi) != VK_SUCCESS) { dispatch_ok = false; break; }
+            vkCmdBindPipeline(p.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipe);
+            vkCmdBindDescriptorSets(p.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pl, 0, 1,
+                                    &p.dset, 0, nullptr);
+            vkCmdPushConstants(p.cmd, p.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                               sizeof(PointwisePrintPush), &push);
+            vkCmdDispatch(p.cmd, grid.groups_x, grid.groups_y, 1);
+            if (vkEndCommandBuffer(p.cmd) != VK_SUCCESS) { dispatch_ok = false; break; }
+            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            si.commandBufferCount = 1;
+            si.pCommandBuffers = &p.cmd;
+            if (vkQueueSubmit(c.queue, 1, &si, p.fence) != VK_SUCCESS) { dispatch_ok = false; break; }
+            if (vkWaitForFences(c.device, 1, &p.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) { dispatch_ok = false; break; }
+            stage_timing_note_gpu_submissions(1);
+            if (vkResetFences(c.device, 1, &p.fence) != VK_SUCCESS) { dispatch_ok = false; break; }
+        }
+        d.gpu_ms = std::chrono::duration<double, std::milli>(
+                       std::chrono::steady_clock::now() - t_gpu).count();
+        if (!dispatch_ok) break;
+        c.frame.front ^= 1u;
+        ok = true;
+    } while (false);
+
+    if (!ok) {
+        c.destroyResidentPrint();
+        return give_up("dispatch-failed");
+    }
+    d.engaged = true;
+    d.reason = "";
+    if (diagnostics) *diagnostics = d;
+    return true;
+}
+
+bool scan_spectral_resident(int width, int height,
+                            const float* dye, const float* icmf,
+                            const float* xyz2rgb, bool linear,
+                            FilmingStageDiagnostics* diagnostics) {
+    FilmingStageDiagnostics d{};
+    d.attempted = true;
+    auto give_up = [&](const char* reason) {
+        d.reason = reason;
+        if (diagnostics) *diagnostics = d;
+        return false;
+    };
+    if (width <= 0 || height <= 0 || !dye || !icmf || !xyz2rgb)
+        return give_up("invalid-request");
+    for (int i = 0; i < 81 * 3; ++i) {
+        if (!std::isfinite(dye[i]) || !std::isfinite(icmf[i]))
+            return give_up("nonfinite-table");
+    }
+    for (int i = 0; i < 9; ++i) {
+        if (!std::isfinite(xyz2rgb[i])) return give_up("invalid-request");
+    }
+
+    std::lock_guard<GpuMutex> lk(gpu_mutex());
+    Ctx& c = ctx();
+    if (!c.ok) return give_up("gpu-unavailable");
+    if (!c.frame.open || c.frame.width != width || c.frame.height != height)
+        return give_up("not-resident");
+    d.resident = true;
+
+    const uint64_t npix64 = static_cast<uint64_t>(width) * height;
+    if (npix64 == 0 || npix64 * 3 > UINT32_MAX) return give_up("frame-too-large");
+    const uint32_t npix = static_cast<uint32_t>(npix64);
+    const VkPhysicalDeviceLimits& limits = c.properties.limits;
+    const uint64_t hardCap = linear ? (65535ull * 64ull) : 0ull;
+    const uint32_t chunkPix = aligned_resident_chunk_elems(npix, 12u, limits, 64u, hardCap);
+    if (chunkPix == 0) return give_up("buffer-too-large");
+
+    const VkDeviceSize tblBytes = 81u * 3u * sizeof(float);
+    Ctx::Kernel& s = linear ? c.scanLin : c.resScanChain;
+    bool ok = false;
+    do {
+        if (!s.pipelineReady) {
+            const bool built = linear
+                                   ? build_scan_pipeline(c, s, kScanSpectralLinSpv,
+                                                         sizeof(kScanSpectralLinSpv))
+                                   : build_scan_pipeline(c, s, kPointwiseScanSpectralSpv,
+                                                         sizeof(kPointwiseScanSpectralSpv),
+                                                         sizeof(PointwiseScanPush));
+            if (!built) break;
+        }
+        if (!c.ensureBuf(s.dyeB, tblBytes) || !c.ensureBuf(s.cmfB, tblBytes)) break;
+
+        const auto t_up = std::chrono::steady_clock::now();
+        std::memcpy(s.dyeB.mapped, dye, static_cast<size_t>(tblBytes));
+        std::memcpy(s.cmfB.mapped, icmf, static_cast<size_t>(tblBytes));
+        d.upload_ms = std::chrono::duration<double, std::milli>(
+                          std::chrono::steady_clock::now() - t_up).count();
+
+        const VkBuffer inBuf = c.frame.plane[c.frame.front].buf;
+        const VkBuffer outBuf = c.frame.plane[c.frame.front ^ 1u].buf;
+        bool dispatch_ok = true;
+        uint32_t slices = 0;
+        const auto t_gpu = std::chrono::steady_clock::now();
+        for (uint32_t p0 = 0; p0 < npix && dispatch_ok; p0 += chunkPix) {
+            const uint32_t n = std::min(chunkPix, npix - p0);
+            const VkDeviceSize off = static_cast<VkDeviceSize>(p0) * 12u;
+            const VkDeviceSize range = static_cast<VkDeviceSize>(n) * 12u;
+            VkDescriptorBufferInfo dbi[4] = {
+                {inBuf, off, range},
+                {outBuf, off, range},
+                {s.dyeB.buf, 0, s.dyeB.cap},
+                {s.cmfB.buf, 0, s.cmfB.cap},
+            };
+            VkWriteDescriptorSet wds[4];
+            for (uint32_t i = 0; i < 4; ++i) {
+                wds[i] = VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                wds[i].dstSet = s.dset;
+                wds[i].dstBinding = i;
+                wds[i].descriptorCount = 1;
+                wds[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                wds[i].pBufferInfo = &dbi[i];
+            }
+            vkUpdateDescriptorSets(c.device, 4, wds, 0, nullptr);
+            s.dsetDirty = true;
+
+            if (vkResetCommandBuffer(s.cmd, 0) != VK_SUCCESS) { dispatch_ok = false; break; }
+            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            if (vkBeginCommandBuffer(s.cmd, &bi) != VK_SUCCESS) { dispatch_ok = false; break; }
+            vkCmdBindPipeline(s.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.pipe);
+            vkCmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.pl, 0, 1,
+                                    &s.dset, 0, nullptr);
+            if (linear) {
+                ScanPush push{};
+                push.npix = n;
+                push.m[0] = xyz2rgb[0]; push.m[1] = xyz2rgb[1]; push.m[2] = xyz2rgb[2]; push.m[3] = 0.0f;
+                push.m[4] = xyz2rgb[3]; push.m[5] = xyz2rgb[4]; push.m[6] = xyz2rgb[5]; push.m[7] = 0.0f;
+                push.m[8] = xyz2rgb[6]; push.m[9] = xyz2rgb[7]; push.m[10] = xyz2rgb[8]; push.m[11] = 0.0f;
+                vkCmdPushConstants(s.cmd, s.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                                   sizeof(ScanPush), &push);
+                vkCmdDispatch(s.cmd, (n + 63u) / 64u, 1, 1);
+            } else {
+                const PointwiseDispatchGrid grid =
+                    plan_pointwise_dispatch(n, limits.maxComputeWorkGroupCount[0],
+                                            limits.maxComputeWorkGroupCount[1]);
+                if (!grid.valid) { dispatch_ok = false; break; }
+                PointwiseScanPush push{};
+                push.npix = n;
+                push.groupsX = grid.groups_x;
+                push.totalGroups = grid.total_groups;
+                push.matrix[0] = xyz2rgb[0]; push.matrix[1] = xyz2rgb[1]; push.matrix[2] = xyz2rgb[2]; push.matrix[3] = 0.0f;
+                push.matrix[4] = xyz2rgb[3]; push.matrix[5] = xyz2rgb[4]; push.matrix[6] = xyz2rgb[5]; push.matrix[7] = 0.0f;
+                push.matrix[8] = xyz2rgb[6]; push.matrix[9] = xyz2rgb[7]; push.matrix[10] = xyz2rgb[8]; push.matrix[11] = 0.0f;
+                vkCmdPushConstants(s.cmd, s.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                                   sizeof(PointwiseScanPush), &push);
+                vkCmdDispatch(s.cmd, grid.groups_x, grid.groups_y, 1);
+            }
+            if (vkEndCommandBuffer(s.cmd) != VK_SUCCESS) { dispatch_ok = false; break; }
+            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            si.commandBufferCount = 1;
+            si.pCommandBuffers = &s.cmd;
+            if (vkQueueSubmit(c.queue, 1, &si, s.fence) != VK_SUCCESS) { dispatch_ok = false; break; }
+            if (vkWaitForFences(c.device, 1, &s.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) { dispatch_ok = false; break; }
+            stage_timing_note_gpu_submissions(1);
+            if (vkResetFences(c.device, 1, &s.fence) != VK_SUCCESS) { dispatch_ok = false; break; }
+            ++slices;
+        }
+        d.gpu_ms = std::chrono::duration<double, std::milli>(
+                       std::chrono::steady_clock::now() - t_gpu).count();
+        if (!dispatch_ok) break;
+        stage_timing_note_gpu_scan_add(slices, 0.0, d.gpu_ms, 0.0, 0, 0);
+        c.frame.front ^= 1u;
+        ok = true;
+    } while (false);
+
+    if (!ok) {
+        c.destroyScan();
+        return give_up("dispatch-failed");
+    }
+    d.engaged = true;
+    d.reason = "";
     if (diagnostics) *diagnostics = d;
     return true;
 }
@@ -4020,7 +5027,7 @@ bool fft_convolve(const FftConvolveRequest& r, double* out,
         // running on exactly the memory it meant to avoid, silently.
         d.scratch_host_visible =
             (c.fftWork[0].memoryFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
-        if (!hadA || !hadB || !hadTw || !hadReal) {
+        if (!hadA || !hadB || !hadTw || !hadReal || s.dsetDirty) {
             VkBuffer bufs[4] = {c.fftWork[0].buf, c.fftWork[1].buf,
                                 c.fftWork[2].buf, s.cmfB.buf};
             VkDeviceSize caps[4] = {c.fftWork[0].cap, c.fftWork[1].cap,
@@ -4037,6 +5044,7 @@ bool fft_convolve(const FftConvolveRequest& r, double* out,
                 wds[i].pBufferInfo = &dbi[i];
             }
             vkUpdateDescriptorSets(c.device, 4, wds, 0, nullptr);
+            s.dsetDirty = false;
         }
 
         // Twiddles, in f64, once per call. w[k] = exp(-2*pi*i*k/n) for k < n;
@@ -4531,7 +5539,7 @@ bool build_halation_pipeline(Ctx& c, Ctx::HalationKernel& k) {
     cpci.stage.module = k.shader;
     cpci.stage.pName = "main";
     cpci.layout = k.pl;
-    if (vkCreateComputePipelines(c.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &k.pipe) != VK_SUCCESS) return false;
+    if (vkCreateComputePipelines(c.device, c.pipelineCache, 1, &cpci, nullptr, &k.pipe) != VK_SUCCESS) return false;
     VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5u * kHalSetCount};
     VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     dpci.maxSets = kHalSetCount;
@@ -4687,8 +5695,16 @@ bool halation_scatter_locked(Ctx& c, const HalationScatterRequest& r, double* ou
     const bool bounceActive = bounces >= 1 && anyA && anySigmaH;
     const size_t total = static_cast<size_t>(npix64) * 3u;
     if (!scatterActive && !bounceActive) {
-        std::memcpy(out, r.raw_rgb, total * sizeof(double));
+        if (!resident) {
+            if (out_f32 && r.raw_rgb_f32) {
+                if (out_f32 != r.raw_rgb_f32)
+                    std::memcpy(out_f32, r.raw_rgb_f32, total * sizeof(float));
+            } else if (out && r.raw_rgb) {
+                std::memcpy(out, r.raw_rgb, total * sizeof(double));
+            }
+        }
         d.engaged = false;
+        d.resident = resident;
         d.reason = "nothing-to-do";
         return true;
     }
@@ -4747,19 +5763,18 @@ bool halation_scatter_locked(Ctx& c, const HalationScatterRequest& r, double* ou
                (w + kHalGroupX - 1u) / kHalGroupX <= lim.maxComputeWorkGroupCount[0] &&
                (h + kHalGroupY - 1u) / kHalGroupY <= lim.maxComputeWorkGroupCount[1];
     };
-    const bool wholeFits = workBytes <= kHalWorkBudgetBytes && frameBytes <= lim.maxStorageBufferRange &&
+    const VkDeviceSize effRange = resident ? effective_resident_range(lim)
+                                           : static_cast<VkDeviceSize>(lim.maxStorageBufferRange);
+    const bool wholeFits = workBytes <= kHalWorkBudgetBytes && frameBytes <= effRange &&
                            workBytes <= c.largestHeapFor(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) &&
                            groups_ok(W, H);
-    // A resident frame (#220) is the device-side plane itself: there is no host
-    // copy to band from, so it keeps the whole-frame route or nothing.
+    // Resident frames that fit whole take the zero-band whole-frame route;
+    // resident frames that exceed maxStorageBufferRange (e.g. 12.6MP 144MB on
+    // Mali/Immortalis 128MB) take the Device-Resident Banded route (0 CPU RAM,
+    // 0 host transfers, bit-identical to whole-frame IIR/FIR).
     const bool forceBands = !resident && r.band_bytes_override != 0;
-    if (!wholeFits && resident) {
-        d.reason = "frame-too-large";
-        return false;
-    }
-    // The banded route writes `out` band by band, so it must not alias the source.
-    const bool canBand = !resident && !(r.raw_rgb_f32 && out_f32 &&
-                                        static_cast<const void*>(r.raw_rgb_f32) == static_cast<const void*>(out_f32));
+    const bool canBand = resident || !(r.raw_rgb_f32 && out_f32 &&
+                                       static_cast<const void*>(r.raw_rgb_f32) == static_cast<const void*>(out_f32));
 
     Ctx::HalationKernel& k = c.halation;
     if (!k.pipelineReady && !build_halation_pipeline(c, k)) { d.reason = "pipeline-failed"; return false; }
@@ -4801,7 +5816,8 @@ bool halation_scatter_locked(Ctx& c, const HalationScatterRequest& r, double* ou
         const VkDeviceSize first = forceBands ? static_cast<VkDeviceSize>(r.band_bytes_override) : kHalBandBytes;
         VkDeviceSize cap = first;
         for (;;) {
-            const VkDeviceSize perImage = cap / (kHalWorkBuffers + 2u);
+            const VkDeviceSize divisor = resident ? kHalWorkBuffers : (kHalWorkBuffers + 2u);
+            const VkDeviceSize perImage = cap / divisor;
             const uint64_t bandPix = std::min<uint64_t>(npix64, perImage / kHalPixelBytes);
             if (bandPix < maxDim) {
                 // A band must hold at least one whole row and one whole column.
@@ -4811,15 +5827,21 @@ bool halation_scatter_locked(Ctx& c, const HalationScatterRequest& r, double* ou
             bandRows = static_cast<uint32_t>(std::min<uint64_t>(H, bandPix / W));
             bandCols = static_cast<uint32_t>(std::min<uint64_t>(W, bandPix / H));
             bandBytes = static_cast<VkDeviceSize>(bandPix) * kHalPixelBytes;
-            if (bandBytes > lim.maxStorageBufferRange || !groups_ok(W, bandRows) || !groups_ok(bandCols, H)) {
+            if (bandBytes > effRange || !groups_ok(W, bandRows) || !groups_ok(bandCols, H)) {
+                if (cap / 2u >= kHalPixelBytes * maxDim * divisor) {
+                    cap /= 2u;
+                    continue;
+                }
                 d.reason = "frame-too-large";
                 return false;
             }
-            if (alloc_work(bandBytes) && c.ensureBuf(k.staging, 2u * bandBytes)) break;
+            const bool memOk = resident ? alloc_work(bandBytes)
+                                        : (alloc_work(bandBytes) && c.ensureBuf(k.staging, 2u * bandBytes));
+            if (memOk) break;
             for (ResidentBuf& b : k.work) c.destroyResidentBuf(b);
             cap /= 2u;
         }
-    } else {
+    } else if (!resident) {
         // Upload/readback go through one mapped staging band of whole rows; the
         // band size never touches the numbers (a test proves it).
         const VkDeviceSize rowBytes = static_cast<VkDeviceSize>(W) * kHalPixelBytes;
@@ -5055,6 +6077,177 @@ bool halation_scatter_locked(Ctx& c, const HalationScatterRequest& r, double* ou
         if (anyFir) dispatch(yAcc, kHalOpFirYAccumulate, sigmaMode, component, W, H);
         if (anyIir) dispatch(yAcc, kHalOpLineYAccumulate, sigmaMode, component, W, H);
     };
+
+    if (banded && resident) {
+        // Device-Resident Banded Halation: zero CPU temporary planes, zero
+        // host transfers, and every compute descriptor stays <= bandBytes
+        // (<= maxStorageBufferRange). Complete rows run in X bands and complete
+        // columns run in Y bands, so IIR/FIR math is bit-identical to whole-frame.
+        const VkDeviceSize packedFrameBytes = static_cast<VkDeviceSize>(total) * sizeof(float);
+        bool usedDedicatedXblur = false;
+        VkBuffer xblurBuf = VK_NULL_HANDLE;
+        if (!c.frame.auxValid) {
+            if (!ensure_frame_aux(c)) {
+                d.reason = "allocation-failed";
+                return false;
+            }
+            xblurBuf = c.frame.aux.buf;
+        } else {
+            if (scatterActive && bounceActive) {
+                d.reason = "aux-busy";
+                return false;
+            }
+            if (!c.ensureResidentBuf(k.xblurDev, packedFrameBytes,
+                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                     0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false,
+                                     scratchDiagnostics,
+                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
+                d.reason = "allocation-failed";
+                return false;
+            }
+            xblurBuf = k.xblurDev.buf;
+            usedDedicatedXblur = true;
+        }
+
+        const VkBuffer S = k.work[kHalSrc].buf;
+        const VkBuffer SUMB = k.work[kHalSum].buf;
+        const VkBuffer X = k.work[kHalX].buf;
+        const VkBuffer srcDev = c.frame.plane[c.frame.front].buf;
+        const VkBuffer sumDev = c.frame.plane[c.frame.front ^ 1u].buf;
+
+        std::vector<VkBufferCopy> colIn(H);
+        std::vector<VkBufferCopy> colOut(H);
+
+        auto blur_res_banded = [&](uint32_t sigmaMode, uint32_t component,
+                                   VkBuffer inBuf, VkBuffer xBuf, VkBuffer accBuf,
+                                   bool clearAccFirst) -> bool {
+            const uint32_t iirMask = iir_mask(sigmaMode, component);
+            const bool anyFir = iirMask != 7u, anyIir = iirMask != 0u;
+            for (uint32_t y0 = 0; y0 < H; y0 += bandRows) {
+                const uint32_t rows = std::min(bandRows, H - y0);
+                const VkDeviceSize off = static_cast<VkDeviceSize>(y0) * rowBytes;
+                const VkDeviceSize bytes = static_cast<VkDeviceSize>(rows) * rowBytes;
+                const auto t0 = std::chrono::steady_clock::now();
+                if (!begin()) return false;
+                VkBufferCopy up{off, 0, bytes};
+                vkCmdCopyBuffer(k.cmd, inBuf, S, 1, &up);
+                barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                if (anyFir) dispatch(0, kHalOpFirX, sigmaMode, component, W, rows);
+                if (anyIir) {
+                    dispatch(1, kHalOpTranspose, sigmaMode, 0, W, rows);
+                    dispatch(1, kHalOpLineInPlace, sigmaMode, component, rows, W);
+                    dispatch(2, kHalOpTranspose, sigmaMode, iirMask, rows, W);
+                }
+                barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+                VkBufferCopy dn{0, off, bytes};
+                vkCmdCopyBuffer(k.cmd, X, xBuf, 1, &dn);
+                if (!submit_wait()) return false;
+                ++passSubmits;
+                d.gpu_ms += std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - t0).count();
+            }
+            for (uint32_t x0 = 0; x0 < W; x0 += bandCols) {
+                const uint32_t cols = std::min(bandCols, W - x0);
+                const VkDeviceSize colRowBytes = static_cast<VkDeviceSize>(cols) * kHalPixelBytes;
+                const VkDeviceSize xOffBytes = static_cast<VkDeviceSize>(x0) * kHalPixelBytes;
+                for (uint32_t y = 0; y < H; ++y) {
+                    const VkDeviceSize frameOff = static_cast<VkDeviceSize>(y) * rowBytes + xOffBytes;
+                    const VkDeviceSize packedOff = static_cast<VkDeviceSize>(y) * colRowBytes;
+                    colIn[y] = VkBufferCopy{frameOff, packedOff, colRowBytes};
+                    colOut[y] = VkBufferCopy{packedOff, frameOff, colRowBytes};
+                }
+                const auto t0 = std::chrono::steady_clock::now();
+                if (!begin()) return false;
+                vkCmdCopyBuffer(k.cmd, xBuf, X, H, colIn.data());
+                if (!clearAccFirst) vkCmdCopyBuffer(k.cmd, accBuf, SUMB, H, colIn.data());
+                barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                if (clearAccFirst) dispatch(4, kHalOpClear, 0, 0, cols, H);
+                if (anyFir) dispatch(3, kHalOpFirYAccumulate, sigmaMode, component, cols, H);
+                if (anyIir) dispatch(3, kHalOpLineYAccumulate, sigmaMode, component, cols, H);
+                barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+                vkCmdCopyBuffer(k.cmd, SUMB, accBuf, H, colOut.data());
+                if (!submit_wait()) return false;
+                ++passSubmits;
+                d.gpu_ms += std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - t0).count();
+            }
+            return true;
+        };
+
+        auto resolve_res_banded = [&](uint32_t op, VkBuffer inBuf, VkBuffer accBuf,
+                                      VkBuffer dstBuf) -> bool {
+            for (uint32_t y0 = 0; y0 < H; y0 += bandRows) {
+                const uint32_t rows = std::min(bandRows, H - y0);
+                const VkDeviceSize off = static_cast<VkDeviceSize>(y0) * rowBytes;
+                const VkDeviceSize bytes = static_cast<VkDeviceSize>(rows) * rowBytes;
+                const auto t0 = std::chrono::steady_clock::now();
+                if (!begin()) return false;
+                VkBufferCopy up{off, 0, bytes};
+                vkCmdCopyBuffer(k.cmd, inBuf, S, 1, &up);
+                vkCmdCopyBuffer(k.cmd, accBuf, SUMB, 1, &up);
+                barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                dispatch(5, op, 0, 0, W, rows);
+                barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+                VkBufferCopy dn{0, off, bytes};
+                vkCmdCopyBuffer(k.cmd, X, dstBuf, 1, &dn);
+                if (!submit_wait()) return false;
+                ++passSubmits;
+                d.gpu_ms += std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - t0).count();
+            }
+            return true;
+        };
+
+        bool ok = true;
+        if (scatterActive) {
+            bool firstBlur = true;
+            if (ok && coreNeeded) {
+                ok = blur_res_banded(kHalSigmaCore, 0, srcDev, xblurBuf, sumDev, firstBlur);
+                firstBlur = false;
+            }
+            if (ok && tailNeeded) {
+                const uint32_t tailComps =
+                    r.mixture_count > 0 ? static_cast<uint32_t>(r.mixture_count) : 3u;
+                for (uint32_t comp = 0; ok && comp < tailComps; ++comp) {
+                    ok = blur_res_banded(kHalSigmaTail, comp, srcDev, xblurBuf, sumDev, firstBlur);
+                    firstBlur = false;
+                }
+            }
+            const VkBuffer scatterDst = bounceActive ? xblurBuf : sumDev;
+            if (ok) ok = resolve_res_banded(kHalOpScatterResolve, srcDev, sumDev, scatterDst);
+        }
+        if (ok && bounceActive) {
+            const VkBuffer bounceIn = scatterActive ? xblurBuf : srcDev;
+            const VkBuffer bounceXblur = scatterActive ? srcDev : xblurBuf;
+            bool firstBlur = true;
+            for (uint32_t b = 0; ok && b < static_cast<uint32_t>(bounces); ++b) {
+                ok = blur_res_banded(kHalSigmaBounce, b, bounceIn, bounceXblur, sumDev, firstBlur);
+                firstBlur = false;
+            }
+            if (ok) ok = resolve_res_banded(kHalOpBounceResolveRaw, bounceIn, sumDev, sumDev);
+        }
+        if (usedDedicatedXblur) c.destroyResidentBuf(k.xblurDev);
+        if (!ok) { d.reason = "dispatch-failed"; return false; }
+        c.frame.front ^= 1u;
+        d.engaged = true;
+        d.reason = "resident-banded";
+        d.bands = (H + bandRows - 1u) / bandRows + (W + bandCols - 1u) / bandCols;
+        d.dispatches = dispatches;
+        d.pass_submits = passSubmits;
+        d.resident = true;
+        return true;
+    }
 
     if (banded) {
         // Host planes between the passes, f32 exactly as the device holds them:
@@ -5482,7 +6675,8 @@ bool build_blur_request(int width, int height, const double sigma_px[3],
 
 bool gaussian_blur_rgb_f32(float* rgb, int width, int height,
                            const double sigma_px[3]) {
-    if (!rgb) return false;
+    const bool resident = frame_active(width, height);
+    if (!resident && !rgb) return false;
     double sigma[3] = {0.0, 0.0, 0.0};
     double weight[9];
     int ncomp = 0;
@@ -5490,7 +6684,7 @@ bool gaussian_blur_rgb_f32(float* rgb, int width, int height,
         return false;
 
     HalationScatterRequest request{};
-    request.raw_rgb_f32 = rgb;
+    request.raw_rgb_f32 = resident ? nullptr : rgb;
     request.width = width;
     request.height = height;
     request.pixel_size_um = 1.0;
@@ -5502,22 +6696,21 @@ bool gaussian_blur_rgb_f32(float* rgb, int width, int height,
     request.halation_amount = 0.0;
     request.halation_n_bounces = 0;
 
-    // No f64 scratch at all: the pass reads the caller's float plane and writes
-    // a float plane back. That is the whole point of this entry point -- the
-    // f64 one allocates a whole-frame double buffer here (300 MB at 12.5 MP)
-    // purely to hold a result it immediately converts.
     std::vector<float> out;
-    try {
-        out.resize(static_cast<size_t>(width) * height * 3u);
-    } catch (const std::bad_alloc&) {
-        return false;
+    if (!resident) {
+        try {
+            out.resize(static_cast<size_t>(width) * height * 3u);
+        } catch (const std::bad_alloc&) {
+            return false;
+        }
     }
     HalationScatterDiagnostics diagnostics{};
     bool ok = false;
     try {
         std::lock_guard<GpuMutex> lk(gpu_mutex());
         Ctx& c = ctx();
-        ok = halation_scatter_locked(c, request, nullptr, diagnostics, out.data());
+        ok = halation_scatter_locked(c, request, nullptr, diagnostics,
+                                     resident ? nullptr : out.data());
         if (!ok && (std::strcmp(diagnostics.reason, "pipeline-failed") == 0 ||
                     std::strcmp(diagnostics.reason, "allocation-failed") == 0 ||
                     std::strcmp(diagnostics.reason, "dispatch-failed") == 0)) {
@@ -5527,13 +6720,14 @@ bool gaussian_blur_rgb_f32(float* rgb, int width, int height,
         return false;
     }
     if (!ok || !diagnostics.engaged) return false;
-    std::memcpy(rgb, out.data(), out.size() * sizeof(float));
+    if (!resident) std::memcpy(rgb, out.data(), out.size() * sizeof(float));
     return true;
 }
 
 bool gaussian_blur_rgb(double* rgb, int width, int height,
                        const double sigma_px[3]) {
-    if (!rgb) return false;
+    const bool resident = frame_active(width, height);
+    if (!resident && !rgb) return false;
     double sigma[3] = {0.0, 0.0, 0.0};
     double weight[9];
     int ncomp = 0;
@@ -5541,7 +6735,7 @@ bool gaussian_blur_rgb(double* rgb, int width, int height,
         return false;
 
     HalationScatterRequest request{};
-    request.raw_rgb = rgb;
+    request.raw_rgb = resident ? nullptr : rgb;
     request.width = width;
     request.height = height;
     // Sigmas are already in pixels, so the pass must not scale them again.
@@ -5555,6 +6749,12 @@ bool gaussian_blur_rgb(double* rgb, int width, int height,
     request.mixture_count = ncomp;
     request.halation_amount = 0.0;
     request.halation_n_bounces = 0;
+
+    if (resident) {
+        HalationScatterDiagnostics diagnostics{};
+        const bool ok = halation_scatter(request, nullptr, &diagnostics);
+        return ok && diagnostics.engaged;
+    }
 
     const size_t total = static_cast<size_t>(width) * static_cast<size_t>(height) * 3u;
     // Uninitialised: on success the pass writes every element, and on failure
@@ -5681,7 +6881,7 @@ bool glare_field(float* field, int width, int height, const GlareRequest& reques
         if (!c.ensureBuf(s.out, frameBytes)) break;
         if (!c.ensureBuf(s.dyeB, tapBytes)) break;
         if (!c.ensureBuf(s.cmfB, 16)) break;   // unused; the layout wants 4 bindings
-        if (!hadIn || !hadOut) {
+        if (!hadIn || !hadOut || s.dsetDirty) {
             VkBuffer bufs[4] = {s.in.buf, s.out.buf, s.dyeB.buf, s.cmfB.buf};
             VkDeviceSize caps[4] = {s.in.cap, s.out.cap, s.dyeB.cap, s.cmfB.cap};
             VkDescriptorBufferInfo dbi[4];
@@ -5696,6 +6896,7 @@ bool glare_field(float* field, int width, int height, const GlareRequest& reques
                 wds[i].pBufferInfo = &dbi[i];
             }
             vkUpdateDescriptorSets(c.device, 4, wds, 0, nullptr);
+            s.dsetDirty = false;
         }
         std::memcpy(s.dyeB.mapped, taps, static_cast<size_t>(tapBytes));
 

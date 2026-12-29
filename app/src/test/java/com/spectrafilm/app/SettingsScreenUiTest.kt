@@ -1,9 +1,12 @@
 package com.spectrafilm.app
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -17,8 +20,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * Compose UI tests for the Settings screen on the JVM (#280): each control reaches the action it
- * claims, and rows that only make sense in some states are hidden in the others.
+ * Compose UI tests for the Smoked Liquid Glass Settings screen on the JVM (#280):
+ * verifies all 6 groups, segmented theme pill, slider visibility, tap-isolated inline update
+ * row, and streamlined Help & feedback navigation.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp")
@@ -28,6 +32,7 @@ class SettingsScreenUiTest {
     @get:Rule(order = 1) val compose = createComposeRule()
 
     private fun str(id: Int) = RuntimeEnvironment.getApplication().getString(id)
+    private fun str(id: Int, vararg args: Any) = RuntimeEnvironment.getApplication().getString(id, *args)
 
     private val base = SettingsUiState(
         theme = ThemeMode.SYSTEM,
@@ -54,6 +59,7 @@ class SettingsScreenUiTest {
         var onboarding = 0
         var about = 0
         var diagnostics = 0
+        var storage = 0
     }
 
     private fun show(state: SettingsUiState = base, update: UpdateUiState = UpdateUiState()): Calls {
@@ -69,6 +75,7 @@ class SettingsScreenUiTest {
                     onOpenDiagnostics = { calls.diagnostics++ },
                     onOpenAbout = { calls.about++ },
                     onOpenHowTo = { calls.howTo++ },
+                    onOpenStorageManagement = { calls.storage++ },
                     updateUi = update,
                     onUpdateAction = { calls.updates += it },
                 )
@@ -83,6 +90,14 @@ class SettingsScreenUiTest {
         compose.waitForIdle()
     }
 
+    @Test fun themeAndDynamicColorRowsAreRemovedFromAppearance() {
+        show(base.copy(theme = ThemeMode.DARK))
+        compose.onNodeWithText(str(R.string.screen_settings_theme)).assertDoesNotExist()
+        compose.onNodeWithText(str(R.string.screen_settings_dynamic_color)).assertDoesNotExist()
+        compose.onNodeWithText(str(R.string.screen_settings_full_screen)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(str(R.string.screen_settings_haptics)).performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun keepGpsToggleDispatchesAction() {
         val calls = show()
         compose.onNodeWithText(str(R.string.screen_settings_keep_gps)).performScrollTo().assertIsOff()
@@ -92,7 +107,7 @@ class SettingsScreenUiTest {
 
     @Test fun jpegQualityOnlyForJpegFormats() {
         show(base.copy(exportFormat = ExportFormat.JPEG))
-        compose.onNodeWithText(str(R.string.screen_settings_jpeg_quality)).performScrollTo()
+        compose.onNodeWithText(str(R.string.screen_settings_jpeg_quality)).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun jpegQualityHiddenForPng() {
@@ -100,22 +115,54 @@ class SettingsScreenUiTest {
         compose.onNodeWithText(str(R.string.screen_settings_jpeg_quality)).assertDoesNotExist()
     }
 
-    @Test fun helpRowsOpenTheirScreens() {
+    @Test fun storageFoldedIntoExportAndStorageGroup() {
+        val calls = show()
+        compose.onNodeWithText(str(R.string.screen_settings_export_storage)).performScrollTo().assertIsDisplayed()
+        click(R.string.screen_settings_storage_management)
+        assertEquals(1, calls.storage)
+    }
+
+    @Test fun alwaysShowFestiveWatermarkToggleDispatchesAction() {
+        val calls = show()
+        compose.onNodeWithText(str(R.string.screen_settings_always_show_festive)).performScrollTo().assertIsOff()
+        compose.onNodeWithText(str(R.string.screen_settings_always_show_festive_note)).performScrollTo().assertIsDisplayed()
+        click(R.string.screen_settings_always_show_festive)
+        assertEquals(
+            listOf<SettingsAction>(SettingsAction.SetAlwaysShowFestiveWatermark(true)),
+            calls.settings,
+        )
+    }
+
+    @Test fun helpRowsOpenTheirScreensAndOmitRemovedSourceRow() {
         val calls = show()
         click(R.string.screen_how_to_use_app)
         click(R.string.screen_settings_show_onboarding)
         click(R.string.screen_about_title)
         click(R.string.screen_settings_diagnostics_logs)
+        compose.onNodeWithText(str(R.string.screen_settings_feedback_issues)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(str(R.string.screen_settings_source)).assertDoesNotExist()
         assertEquals(1, calls.howTo)
         assertEquals(1, calls.onboarding)
         assertEquals(1, calls.about)
         assertEquals(1, calls.diagnostics)
     }
 
-    @Test fun checkForUpdatesDispatchesCheckNow() {
-        val calls = show()
+    @Test fun checkForUpdatesDispatchesInlineCheckAndIsolatesAutoToggle() {
+        val calls = show(update = UpdateUiState(autoCheck = true, status = UpdateStatus.IDLE))
+        // Tapping main region triggers inline check without touching auto-check toggle.
         click(R.string.screen_settings_check_updates)
-        assertEquals(listOf<UpdateAction>(UpdateAction.CheckNow), calls.updates)
+        assertEquals(listOf<UpdateAction>(UpdateAction.CheckInline), calls.updates)
+
+        // Tapping right switch only toggles auto-check.
+        compose.onNodeWithContentDescription(str(R.string.screen_settings_auto_update))
+            .performScrollTo()
+            .assertIsOn()
+            .performClick()
+        compose.waitForIdle()
+        assertEquals(
+            listOf<UpdateAction>(UpdateAction.CheckInline, UpdateAction.SetAutoCheck(false)),
+            calls.updates,
+        )
     }
 
     @Test fun checkForUpdatesDisabledWhileChecking() {
@@ -127,14 +174,12 @@ class SettingsScreenUiTest {
         assertEquals(emptyList<UpdateAction>(), calls.updates)
     }
 
-    @Test fun whatsNewRowOnlyWhenAnUpdateIsAvailable() {
-        show(update = UpdateUiState(status = UpdateStatus.UP_TO_DATE))
-        compose.onNodeWithText(str(R.string.screen_settings_update_view)).assertDoesNotExist()
-    }
-
-    @Test fun whatsNewRowReopensTheOffer() {
-        val calls = show(update = UpdateUiState(status = UpdateStatus.AVAILABLE, latestTag = "v9.9.9"))
-        click(R.string.screen_settings_update_view)
-        assertEquals(listOf<UpdateAction>(UpdateAction.ShowOffer), calls.updates)
+    @Test fun availableUpdateShowsInlineFeedbackAndOpensReleasePageOnTap() {
+        val calls = show(update = UpdateUiState(status = UpdateStatus.AVAILABLE, latestTag = "v1.2.3"))
+        compose.onNodeWithText(str(R.string.screen_settings_update_inline_available, "1.2.3"))
+            .performScrollTo()
+            .assertIsDisplayed()
+        click(R.string.screen_settings_check_updates)
+        assertEquals(listOf<UpdateAction>(UpdateAction.OpenReleasePage), calls.updates)
     }
 }

@@ -86,10 +86,14 @@ fun ExportSheet(
     onSelectPreset: (String) -> Unit = {},
     onSavePreset: (String) -> Unit = {},
     onDeletePreset: (String) -> Unit = {},
-    /** Current editor preview, for the film-border thumbnail. Read only, never recycled here. */
+    /** Current editor preview, for the watermark thumbnail. Read only, never recycled here. */
     previewBitmap: Bitmap? = null,
-    /** The frame caption as worded for the open photo, or null (none, or no single photo). */
+    /** Legacy frame caption parameter retained for call-site compatibility (unused by Watermark v1). */
+    @Suppress("UNUSED_PARAMETER")
     frameCaption: String? = null,
+    /** Per-photo metadata for live 5-category / 9-style watermark preview inside Pro export. */
+    photoMetadata: com.spectrafilm.app.watermark.WatermarkPhotoMetadata =
+        com.spectrafilm.app.watermark.WatermarkPhotoMetadata(),
     /**
      * Apply this edit and these export settings to more photos (batch export), or null when
      * that is not possible right now. The sheet only offers it; the caller picks the photos.
@@ -365,13 +369,12 @@ fun ExportSheet(
 
             HorizontalDivider()
 
-            // --- Film border (around the photo; Bitmap formats only) ---
-            FilmBorderSection(
+            // --- Paper frame & watermark (unified 5-category / 9-style system; Bitmap formats only) ---
+            ProWatermarkSection(
                 options = options,
                 onOptionsChange = onOptionsChange,
                 previewBitmap = previewBitmap,
-                caption = frameCaption,
-                captionKnown = !manyPhotos,
+                photoMetadata = photoMetadata,
             )
 
             if (!isSceneLinear && !manyPhotos) {
@@ -524,15 +527,15 @@ private fun ExportSheetFrame(inSheet: Boolean, onDismiss: () -> Unit, content: @
 }
 
 @Composable
-private fun FilmBorderSection(
+private fun ProWatermarkSection(
     options: ExportOptions,
     onOptionsChange: (ExportOptions) -> Unit,
     previewBitmap: Bitmap?,
-    caption: String?,
-    captionKnown: Boolean,
+    photoMetadata: com.spectrafilm.app.watermark.WatermarkPhotoMetadata,
 ) {
+    var pickerOpen by remember { mutableStateOf(false) }
     Text(
-        stringResource(R.string.tool_export_border_heading),
+        stringResource(R.string.watermark_section_title),
         style = MaterialTheme.typography.titleSmall,
         modifier = Modifier.semantics { heading() },
     )
@@ -544,41 +547,32 @@ private fun FilmBorderSection(
         )
         return
     }
-    // The Frame tab's controls, so a library export (no editor) can frame its photos too.
-    FrameControls(
-        spec = options.frameSpec,
-        onChange = { onOptionsChange(options.withFrame(it)) },
-        preview = previewBitmap,
-        frameless = false,
-        caption = caption,
-        captionKnown = captionKnown,
+    VoraWatermarkEntryCard(
+        config = options.watermark,
+        previewBitmap = previewBitmap,
+        photoMetadata = photoMetadata,
+        onClick = { pickerOpen = true },
     )
-    if (options.frameSpec.isNone) return
-    Text(
-        stringResource(R.string.tool_export_border_note),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    // A small framed copy of the current preview, painted by the same code as the export, so
-    // what the sheet shows is what the file gets. Painted off the main thread under a preview
-    // read lease, not in composition (#270); the old thumbnail stays up until the new one is ready.
-    rememberFramedPreview(previewBitmap, options.frameSpec, BORDER_THUMB_EDGE, caption)?.let { framed ->
-        Image(
-            bitmap = framed.asImageBitmap(),
-            contentDescription = stringResource(
-                R.string.tool_export_border_preview_cd,
-                stringResource(options.border.labelRes),
-            ),
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 180.dp),
+    if (pickerOpen) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val alwaysShowFestive = remember(ctx) { AppSettings.from(ctx).alwaysShowFestiveWatermark }
+        VoraExportFrameSheet(
+            config = options.watermark,
+            onConfigChange = { next -> onOptionsChange(options.withWatermark(next)) },
+            previewBitmap = previewBitmap,
+            photoMetadata = photoMetadata,
+            exportFormat = options.format,
+            batchCount = 1,
+            onConfirmExport = { chosen ->
+                onOptionsChange(options.withWatermark(chosen))
+                pickerOpen = false
+            },
+            onDismiss = { pickerOpen = false },
+            confirmLabelOverride = stringResource(R.string.watermark_picker_done),
+            alwaysShowFestive = alwaysShowFestive,
         )
     }
 }
-
-/** Long edge of the border thumbnail in the export sheet. */
-private const val BORDER_THUMB_EDGE = 640
 
 /** Localised display name for an [ExportFormat] (the enum's `display` stays as the log/diagnostic id). */
 @StringRes

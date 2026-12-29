@@ -152,7 +152,8 @@ import com.spectrafilm.app.VoraSmokedGlassTier
 import com.spectrafilm.app.StockCatalog
 import com.spectrafilm.app.VoraExportFramePrefs
 import com.spectrafilm.app.VoraExportFrameSheet
-import com.spectrafilm.app.rememberVoraFrameCaption
+import com.spectrafilm.app.rememberVoraWatermarkMetadata
+import com.spectrafilm.app.watermark.WatermarkConfig
 import com.spectrafilm.app.toGroups
 import com.spectrafilm.app.voraSmokedGlass
 import com.spectrafilm.app.camera.CameraDevelopQueue
@@ -279,8 +280,8 @@ internal fun LightboxScreen(
     var batchDeleteConfirmOpen by remember { mutableStateOf(false) }
     var batchDeleting by remember { mutableStateOf(false) }
     var batchExportSheetOpen by remember { mutableStateOf(false) }
-    var batchExportFrameSpec by remember { mutableStateOf(FrameSpec.NONE) }
-    var pendingExportAfterPerm by remember { mutableStateOf<Pair<List<CapturedPhotoRecord>, FrameSpec>?>(null) }
+    var batchExportWatermark by remember { mutableStateOf(WatermarkConfig.DEFAULT) }
+    var pendingExportAfterPerm by remember { mutableStateOf<Pair<List<CapturedPhotoRecord>, WatermarkConfig>?>(null) }
 
     // Lazily load full 25-film / 9-paper catalog once when the batch edit sheet is opened.
     var filmGroups by remember { mutableStateOf<List<DropdownGroup>>(emptyList()) }
@@ -385,9 +386,9 @@ internal fun LightboxScreen(
         )
     }
 
-    fun launchSerialBatchExport(targets: List<CapturedPhotoRecord>, frameSpec: FrameSpec) {
+    fun launchSerialBatchExport(targets: List<CapturedPhotoRecord>, watermark: WatermarkConfig) {
         if (targets.isEmpty()) return
-        when (LightboxBatchExportController.start(appContext, targets, frameSpec)) {
+        when (LightboxBatchExportController.start(appContext, targets, watermarkConfig = watermark)) {
             LightboxBatchExportStart.STARTED -> Unit
             LightboxBatchExportStart.BUSY -> {
                 scope.launch {
@@ -414,7 +415,7 @@ internal fun LightboxScreen(
         }
     }
 
-    fun requestBatchExport(targets: List<CapturedPhotoRecord>, frameSpec: FrameSpec) {
+    fun requestBatchExport(targets: List<CapturedPhotoRecord>, watermark: WatermarkConfig) {
         if (targets.isEmpty()) return
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
             ContextCompat.checkSelfPermission(
@@ -422,7 +423,7 @@ internal fun LightboxScreen(
                 Manifest.permission.WRITE_EXTERNAL_STORAGE,
             ) != PackageManager.PERMISSION_GRANTED
         ) {
-            pendingExportAfterPerm = targets to frameSpec
+            pendingExportAfterPerm = targets to watermark
             runCatching {
                 legacyStoragePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }.onFailure {
@@ -430,7 +431,7 @@ internal fun LightboxScreen(
             }
             return
         }
-        launchSerialBatchExport(targets, frameSpec)
+        launchSerialBatchExport(targets, watermark)
     }
 
     fun executeBatchEdit(action: LightboxBatchEditAction) {
@@ -801,7 +802,7 @@ internal fun LightboxScreen(
                 onExport = {
                     GrainHaptics.detentTick(context)
                     if (selectedRecordsInOrder.isNotEmpty()) {
-                        batchExportFrameSpec = VoraExportFramePrefs.readLastFrame(AppSettings.from(appContext))
+                        batchExportWatermark = VoraExportFramePrefs.readLastWatermark(AppSettings.from(appContext))
                         batchExportSheetOpen = true
                     }
                 },
@@ -982,31 +983,29 @@ internal fun LightboxScreen(
         val firstUri = remember(firstRecord.sourceUri) {
             runCatching { Uri.parse(firstRecord.sourceUri) }.getOrNull()
         }
-        val firstCaption = rememberVoraFrameCaption(
-            look = batchExportFrameSpec.look,
+        val firstMetadata = rememberVoraWatermarkMetadata(
             sourceUri = firstUri,
             filmProfile = firstLoadedState?.filmProfile ?: com.spectrafilm.app.GrainDefaultLook.FILM_PROFILE_ID,
             sidecarMetadata = firstLoadedState?.sourceCameraMetadata,
             presetId = firstLoadedState?.grainPresetId.orEmpty(),
+            lightboxRecordId = firstRecord.id,
         )
 
         VoraExportFrameSheet(
-            spec = batchExportFrameSpec,
-            onSpecChange = { batchExportFrameSpec = it },
+            config = batchExportWatermark,
+            onConfigChange = { batchExportWatermark = it },
             previewBitmap = firstPreviewBitmap,
-            frameCaption = firstCaption,
-            captionKnown = selectedRecordsInOrder.size == 1,
+            photoMetadata = firstMetadata,
             exportFormat = effectiveFormat,
             batchCount = selectedRecordsInOrder.size,
-            onConfirmExport = { chosenSpec ->
+            onConfirmExport = { chosenConfig ->
                 batchExportSheetOpen = false
-                VoraExportFramePrefs.saveLastFrame(settings, chosenSpec)
-                requestBatchExport(selectedRecordsInOrder, chosenSpec)
+                VoraExportFramePrefs.saveLastWatermark(settings, chosenConfig)
+                requestBatchExport(selectedRecordsInOrder, chosenConfig)
             },
             onDismiss = { batchExportSheetOpen = false },
-            defaultEdgeLabel = com.spectrafilm.app.GrainFilmLibrary.exportStripEdgeLabel(
-                firstLoadedState?.grainPresetId.orEmpty(),
-            ),
+            analysisCacheKey = firstRecord.id,
+            alwaysShowFestive = settings.alwaysShowFestiveWatermark,
         )
     }
 

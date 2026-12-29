@@ -4,7 +4,6 @@
 <resources>
     <string name="screen_back">戻る</string>
     <string name="screen_close">閉じる</string>
-    <string name="screen_report_issue">問題を報告</string>
     <string name="screen_how_to_use_app">このアプリの使い方</string>
     <string name="screen_opens_in_browser">ブラウザで開きます</string>
     <string name="screen_dedication_pixls">pixls.usコミュニティに捧げます。</string>
@@ -24,11 +23,9 @@
     <string name="screen_about_title">このアプリについて</string>
     <string name="screen_about_version">バージョン %1$s（%2$d）</string>
     <string name="screen_about_tagline">スマートフォンでスペクトルによるフィルムシミュレーション。Film modeling powered by spektrafilm.</string>
-    <string name="screen_about_dedication_heading">献辞</string>
     <string name="screen_about_thanks_heading">謝辞</string>
     <string name="screen_about_thanks_body">オリジナルAndroidプロジェクト開発：Akshay（Spektrafilm for Android）。Film modeling powered by spektrafilm (Andrea Volpato)。Composeガラスぼかし：Haze。色の計算はcolour-science、RAWのデコードはLibRawによります。pixls.usコミュニティに感謝します。</string>
     <string name="screen_about_author_heading">作者</string>
-    <string name="screen_about_license_heading">ライセンスとソース</string>
     <string name="screen_about_license_body">アプリのコードはGPL-3.0-onlyで公開されているフリーソフトウェアです。</string>
     <string name="screen_about_reuse_heading">このコードの利用</string>
     <string name="screen_about_reuse_body">このコードは商用を含めGPL-3.0-onlyの下で再利用できます。その場合あなたの作品もGPLv3となり、ソースを提供する必要があります。次の表示は保持し、利用者に示さなければなりません（GPLv3第7条(b)に基づく帰属表示）：</string>
@@ -141,11 +138,9 @@
     <string name="screen_howto_s10_title">クレジット</string>
     <string name="screen_howto_s10_p1">Film modeling powered by spektrafilm (Andrea Volpato)。科学、フィルムのプロファイル、スペクトルLUTはAndreaの成果です。SpektrafilmはそのエンジンをAndroidにネイティブ移植したもので、オリジナルとビット単位で一致することを検証しています。</string>
     <string name="screen_howto_s10_p2">色の計算はcolour-science、RAWのデコードはLibRawによります。GPLv3のフリーソフトウェアです。</string>
-    <string name="screen_settings_title">設定</string>
     <string name="screen_settings_appearance">外観</string>
     <string name="screen_settings_theme">テーマ</string>
     <string name="screen_settings_dynamic_color">Material Youのカラー</string>
-    <string name="screen_settings_dynamic_color_note">壁紙から配色を作ります。オフにすると内蔵の配色を使います。</string>
     <string name="screen_settings_full_screen">全画面で編集</string>
     <string name="screen_settings_full_screen_note">編集中はステータスバーとナビゲーションバーを隠します。端からスワイプすると表示されます。</string>
     <string name="screen_settings_language">アプリの言語</string>
@@ -154,9 +149,7 @@
     <string name="screen_settings_render_defaults_note">アプリの起動時に適用されます。画像ごとの編集とプリセットはこれより優先されます。</string>
     <string name="screen_settings_default_output_cs">既定の出力色空間</string>
     <string name="screen_settings_preview_max_size">プレビューの最大サイズ</string>
-    <string name="screen_settings_preview_max_size_tip">操作中のプレビューの長辺（ピクセル）。</string>
     <string name="screen_settings_draft_size">ドラフトのレンダリングサイズ</string>
-    <string name="screen_settings_draft_size_tip">スライダーのドラッグ中、鮮明なレンダリングが届く前に描かれる高速フレームの長辺。小さいほど指の動きに追従し、大きいほど最終結果に忠実です。</string>
     <string name="screen_settings_preview_auto">プレビューサイズを自動設定</string>
     <string name="screen_settings_preview_auto_note">この端末のメモリ、プロセッサー、画面から選択：%1$d px。</string>
     <string name="screen_settings_preview_auto_off_note">オフ：下のサイズを使用中。自動なら%1$d pxになります。</string>
@@ -172,14 +165,9 @@
     <string name="screen_settings_keep_gps_note">オフ：書き出しからGPSを削除します（推奨）。その他のEXIF（カメラ、露出、日付）は常に保持されます。</string>
     <string name="screen_settings_updates_heading">アップデートと診断</string>
     <string name="screen_settings_checking">確認中…</string>
-    <string name="screen_settings_update_check_failed">確認できませんでした（接続がない可能性があります）。</string>
-    <string name="screen_settings_update_available_tag">アップデートがあります：%1$s</string>
-    <string name="screen_settings_up_to_date">最新です（%1$s）。</string>
     <string name="screen_settings_check_updates">アップデートを確認</string>
     <string name="screen_settings_diagnostics_logs">診断とログ</string>
-    <string name="screen_settings_update_view">新機能を見る</string>
     <string name="screen_settings_auto_update">アップデートを自動で確認</string>
-    <string name="screen_settings_auto_update_note">アプリを開いたときに1日1回まで。GitHubに最新リリースを問い合わせるだけで、あなたや写真についての情報は送信されません。</string>
     <string name="update_dialog_title">%1$sの新機能</string>
     <string name="update_dialog_current">現在のバージョンは%1$sです。</string>
     <string name="update_no_notes">このリリースには説明がありません。</string>
@@ -197,7 +185,6 @@
     <string name="update_failed_verify">ダウンロードしたファイルが想定のリリースではなかったため、削除しました。代わりにGitHubのページからインストールできます。</string>
     <string name="update_failed_install">Androidがアップデートをインストールできませんでした。代わりにGitHubのページからインストールできます。</string>
     <string name="screen_settings_help_heading">ヘルプとフィードバック</string>
-    <string name="screen_settings_view_issues">Issueを見る</string>
     <string name="screen_settings_source">ソース</string>
     <string name="screen_settings_show_onboarding">紹介画面をもう一度表示</string>
     <string name="screen_diag_app_version">アプリ：%1$s</string>

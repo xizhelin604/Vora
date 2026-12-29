@@ -176,6 +176,13 @@ void compute_dir_couplers_matrix(const DirCouplersParams& params, double out[9])
     for (int i = 0; i < 9; ++i) out[i] *= params.amount;
 }
 
+inline bool dir_couplers_matrix_is_zero(const double M[9]) {
+    for (int i = 0; i < 9; ++i) {
+        if (M[i] != 0.0) return false;
+    }
+    return true;
+}
+
 void apply_density_correction_dir_couplers(const float* density_cmy, int npix,
                                            const float* log_raw,
                                            const float* log_exposure,
@@ -192,6 +199,11 @@ void apply_density_correction_dir_couplers(const float* density_cmy, int npix,
 
     double M[9];
     compute_dir_couplers_matrix(params, M);
+    if (dir_couplers_matrix_is_zero(M)) {
+        if (out != density_cmy)
+            for (int i = 0; i < npix * 3; ++i) out[i] = density_cmy[i];
+        return;
+    }
 
     // log_exposure axis in double.
     std::vector<double> le(n);
@@ -321,6 +333,11 @@ void apply_density_correction_dir_couplers_spatial(
 
     double M[9];
     compute_dir_couplers_matrix(params, M);
+    if (dir_couplers_matrix_is_zero(M)) {
+        if (out != density_cmy)
+            for (int i = 0; i < npix * 3; ++i) out[i] = density_cmy[i];
+        return;
+    }
 
     std::vector<double> le(n);
     for (int k = 0; k < n; ++k) le[k] = static_cast<double>(log_exposure[k]);
@@ -523,6 +540,120 @@ void apply_density_correction_dir_couplers_spatial(
             }
         }
     });
+}
+
+bool try_dir_couplers_resident(int w, int h, const float* log_exposure,
+                               const float* density_curves, int n,
+                               const DirCouplersParams& params,
+                               bool positive_film, const float gamma_factor[3],
+                               double pixel_size_um) {
+    if (!params.active) return true;
+    double M[9];
+    compute_dir_couplers_matrix(params, M);
+    if (dir_couplers_matrix_is_zero(M)) return true;
+    if (n < 2 || !gpu::frame_active(w, h)) return false;
+
+    // Precompute dc0 curves on host in f64 (n ~ 64..256 pts, <0.01 ms) so curve
+    // accuracy is identical to the CPU reference.
+    std::vector<double> le(n);
+    for (int k = 0; k < n; ++k) le[k] = static_cast<double>(log_exposure[k]);
+    std::vector<double> dc(static_cast<size_t>(n) * 3);
+    for (int i = 0; i < n * 3; ++i) dc[i] = static_cast<double>(density_curves[i]);
+
+    double dmax_cmy[3] = {0.0, 0.0, 0.0};
+    std::vector<double> silver_curve(static_cast<size_t>(n) * 3);
+    if (positive_film) {
+        dmax_cmy[0] = dmax_cmy[1] = dmax_cmy[2] = -1e300;
+        for (int k = 0; k < n; ++k)
+            for (int c = 0; c < 3; ++c) {
+                double v = dc[k * 3 + c];
+                if (!std::isnan(v) && v > dmax_cmy[c]) dmax_cmy[c] = v;
+            }
+        for (int k = 0; k < n; ++k)
+            for (int c = 0; c < 3; ++c)
+                silver_curve[k * 3 + c] = dmax_cmy[c] - dc[k * 3 + c];
+    } else {
+        silver_curve = dc;
+    }
+
+    std::vector<double> dc0(static_cast<size_t>(n) * 3);
+    {
+        std::vector<double> le0(n), ycol(n), vbuf(n);
+        for (int c = 0; c < 3; ++c) {
+            for (int j = 0; j < n; ++j) {
+                double amt = 0.0;
+                for (int k = 0; k < 3; ++k) amt += silver_curve[j * 3 + k] * M[k * 3 + c];
+                le0[j] = le[j] - amt;
+                ycol[j] = positive_film ? -dc[j * 3 + c] : dc[j * 3 + c];
+            }
+            np_interp_array(le.data(), n, le0.data(), ycol.data(), n, vbuf.data());
+            for (int j = 0; j < n; ++j)
+                dc0[j * 3 + c] = positive_film ? -vbuf[j] : vbuf[j];
+        }
+    }
+
+    std::vector<float> axis_f(static_cast<size_t>(n) * 3);
+    std::vector<float> curve_f(static_cast<size_t>(n) * 3);
+    for (int k = 0; k < n; ++k) {
+        for (int c = 0; c < 3; ++c) {
+            const double g = static_cast<double>(gamma_factor[c]);
+            const double ax = (g != 0.0) ? (le[k] / g) : le[k];
+            const double cv = dc0[static_cast<size_t>(k) * 3 + c];
+            if (!std::isfinite(ax) || !std::isfinite(cv)) return false;
+            axis_f[static_cast<size_t>(k) * 3 + c] = static_cast<float>(ax);
+            curve_f[static_cast<size_t>(k) * 3 + c] = static_cast<float>(cv);
+        }
+    }
+    // GPU interp_curve assumes ascending axis per channel.
+    for (int k = 1; k < n; ++k) {
+        for (int c = 0; c < 3; ++c) {
+            if (!(axis_f[static_cast<size_t>(k - 1) * 3 + c] <
+                  axis_f[static_cast<size_t>(k) * 3 + c]))
+                return false;
+        }
+    }
+
+    const double shift = params.high_exposure_couplers_shift;
+    const bool spatial = params.diffusion_size_um > 0.0 && pixel_size_um > 0.0;
+    if (!spatial) {
+        gpu::FilmingStageDiagnostics gd{};
+        return gpu::dir_couplers_pointwise_resident(
+            w, h, axis_f.data(), curve_f.data(), static_cast<uint32_t>(n),
+            M, dmax_cmy, shift, positive_film, &gd);
+    }
+
+    // Spatial DIR diffusion on the resident frame:
+    //   1) density_cmy -> silver @ M (resident)
+    //   2) Gaussian + exponential tail diffusion via halation_scatter (resident)
+    //   3) interp_curve(aux(log_raw) - diffused_corr) -> density_cmy (resident)
+    if (!params.allow_gpu_diffusion) return false;
+    gpu::FilmingStageDiagnostics gd1{};
+    if (!gpu::dir_couplers_corr_resident(w, h, M, dmax_cmy, shift, positive_film, &gd1))
+        return false;
+
+    gpu::HalationScatterRequest request{};
+    request.width = w;
+    request.height = h;
+    request.pixel_size_um = pixel_size_um;
+    request.scatter_amount = 1.0;
+    request.scatter_spatial_scale = 1.0;
+    request.halation_n_bounces = 0;
+    for (int c = 0; c < 3; ++c) {
+        request.scatter_core_um[c] = params.diffusion_size_um;
+        request.scatter_tail_um[c] = params.diffusion_tail_um;
+        request.scatter_tail_weight[c] = params.diffusion_tail_weight;
+    }
+    gpu::HalationScatterDiagnostics hdiag{};
+    const bool hok = gpu::halation_scatter(request, nullptr, &hdiag);
+    stage_timing_note_gpu_dir_diffusion(hdiag.attempted, hdiag.engaged,
+                                        hdiag.reason, hdiag.bands,
+                                        hdiag.dispatches, hdiag.upload_ms,
+                                        hdiag.gpu_ms, hdiag.readback_ms);
+    if (!hok || !hdiag.engaged) return false;
+
+    gpu::FilmingStageDiagnostics gd2{};
+    return gpu::dir_couplers_apply_resident(
+        w, h, axis_f.data(), curve_f.data(), static_cast<uint32_t>(n), &gd2);
 }
 
 }  // namespace spk

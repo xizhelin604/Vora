@@ -191,6 +191,14 @@ uint64_t gpu_scan_frames_rendered();
 void scan(const Profile& film, const ScanningParams& params,
           const float* density_cmy, int width, int height, float* rgb_out);
 
+// Resident GPU scan stage (supports both direct fused sRGB+CCTF and
+// linear -> lens_blur / unsharp -> CAT02+sRGB CCTF entirely on device-local
+// buffers). Does NOT apply params.tone_curve (caller applies after the single
+// final readback if tone_curve.active). Returns false without closing the frame
+// if ineligible or any GPU call fails.
+bool try_scan_resident(const Profile& film, const ScanningParams& params,
+                       int width, int height);
+
 }  // namespace spk
 
 #endif  // SPK_RUNTIME_STAGES_SCANNING_H

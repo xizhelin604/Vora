@@ -15,9 +15,7 @@
     <string name="tool_export_dimensions">Dimensões</string>
     <string name="tool_export_long_edge">Lado maior (px)</string>
     <string name="tool_export_custom_clamp">Limitado a %1$d–%2$d px; a foto nunca é ampliada.</string>
-    <string name="tool_export_border_heading">Borda de filme</string>
     <string name="tool_export_border">Borda</string>
-    <string name="tool_export_border_note">Adicionada em volta da foto, então nada é cortado. O limite de tamanho vale para a imagem com moldura.</string>
     <string name="tool_export_border_high_bit_note">Bordas valem para JPEG, Ultra HDR e PNG. Exportações de alta profundidade de bits são só a foto.</string>
     <string name="tool_export_border_preview_cd">Prévia da foto com a borda %1$s</string>
     <string name="tool_export_border_none">Nenhuma</string>
@@ -225,8 +223,6 @@
     <string name="tool_export_border_mat">Passe-partout</string>
     <string name="tool_export_border_half">Tira meio-quadro</string>
     <string name="tool_export_border_rough">Borda limada</string>
-    <string name="frame_style">Estilo</string>
-    <string name="frame_width">Largura da borda</string>
     <string name="frame_color">Cor</string>
     <string name="frame_color_style">Do estilo</string>
     <string name="frame_color_white">Branco papel</string>
@@ -236,9 +232,6 @@
     <string name="frame_color_photo">Da foto</string>
     <string name="frame_aspect">Ajustar à proporção</string>
     <string name="frame_aspect_original">Original</string>
-    <string name="frame_aspect_note">Preenche a moldura até esse formato. A foto nunca é cortada.</string>
-    <string name="frame_strip_color_note">Tiras de filme mantêm a base do filme. A cor preenche o espaço da proporção.</string>
-    <string name="frame_export_note">A moldura é adicionada ao exportar. Ultra HDR, JPEG e PNG a incluem; formatos de alta profundidade de bits exportam só a foto.</string>
     <string name="frame_preview_cd">Foto com a moldura escolhida</string>
     <string name="frame_caption">Legenda</string>
     <string name="frame_caption_none">Nenhuma</string>
@@ -246,14 +239,8 @@
     <string name="frame_caption_date">Data</string>
     <string name="frame_caption_stock">Filme</string>
     <string name="frame_caption_custom">Personalizada</string>
-    <string name="frame_caption_text">Texto da legenda</string>
-    <string name="frame_caption_missing">Esta foto não tem dados para esta legenda, então nenhuma é adicionada.</string>
     <string name="frame_font_sans">Sans</string>
     <string name="frame_font_serif">Serif</string>
     <string name="frame_font_mono">Mono</string>
-    <string name="frame_markings">Marcas de borda</string>
-    <string name="frame_markings_show">Mostrar marcas de borda</string>
-    <string name="frame_markings_label">Texto da borda</string>
     <string name="frame_number">Número do quadro</string>
-    <string name="frame_number_note">0 usa um número tirado da foto.</string>
 </resources>

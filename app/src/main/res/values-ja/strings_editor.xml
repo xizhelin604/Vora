@@ -228,7 +228,6 @@
     <string name="editor_export_cancel">書き出しをキャンセル</string>
     <string name="editor_export_rendering">書き出しをレンダリング中…</string>
     <string name="editor_export_saved">ギャラリーに保存しました</string>
-    <string name="editor_export_done">完了</string>
     <string name="editor_export_share">共有</string>
     <string name="editor_export_open">開く</string>
     <string name="editor_input_title">入力</string>

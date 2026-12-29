@@ -290,7 +290,6 @@
     <string name="editor_export_cancel">Cancel export</string>
     <string name="editor_export_rendering">Rendering export…</string>
     <string name="editor_export_saved">Saved to gallery</string>
-    <string name="editor_export_done">Done</string>
     <string name="editor_export_share">Share</string>
     <string name="editor_export_open">Open</string>
 

@@ -19,7 +19,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
     /** Everything the composables need from this Activity (AppHost.kt, #273). */
@@ -149,6 +151,12 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 StorageManager.runStartupMaintenance(applicationContext)
             }.onFailure { Diag.w("storage maintenance failed: ${it.message}") }
+            if (idleTempSweepScheduled.compareAndSet(false, true)) {
+                delay(STARTUP_IDLE_TEMP_SWEEP_DELAY_MS)
+                runCatching {
+                    StorageManager.sweepExpiredPrivateTempCaches(applicationContext)
+                }.onFailure { Diag.w("24h idle temp sweep failed: ${it.message}") }
+            }
         }
         setContent {
             // Nothing below may read settings before they are loaded (that read would block
@@ -167,3 +175,9 @@ class MainActivity : ComponentActivity() {
  * default), which could freeze the screen on a stalled disk while backgrounding.
  */
 private const val ON_STOP_FLUSH_TIMEOUT_MS = 250L
+
+/** Delay after Activity startup so 24h private temp/cache housekeeping runs only when idle. */
+private const val STARTUP_IDLE_TEMP_SWEEP_DELAY_MS = 15_000L
+
+/** Ensures the idle 24h temp sweep runs at most once per app process. */
+private val idleTempSweepScheduled = AtomicBoolean(false)

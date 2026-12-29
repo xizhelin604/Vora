@@ -737,12 +737,24 @@ internal object LightboxBatchExportController {
         context: Context,
         records: List<CapturedPhotoRecord>,
         frameSpec: FrameSpec? = null,
+        watermarkConfig: com.spectrafilm.app.watermark.WatermarkConfig? = null,
     ): LightboxBatchExportStart {
         if (records.isEmpty()) return LightboxBatchExportStart.EMPTY
         val app = context.applicationContext
         val settings = AppSettings.from(app)
-        val resolvedFrame = frameSpec ?: VoraExportFramePrefs.readLastFrame(settings)
-        if (frameSpec != null) {
+        val resolvedWatermark = watermarkConfig ?: if (frameSpec == null) {
+            VoraExportFramePrefs.readLastWatermark(settings)
+        } else {
+            com.spectrafilm.app.watermark.WatermarkConfig.NONE
+        }
+        val resolvedFrame = if (!resolvedWatermark.isNone) {
+            FrameSpec.NONE
+        } else {
+            frameSpec ?: FrameSpec.NONE
+        }
+        if (watermarkConfig != null) {
+            VoraExportFramePrefs.saveLastWatermark(settings, watermarkConfig)
+        } else if (frameSpec != null) {
             VoraExportFramePrefs.saveLastFrame(settings, frameSpec)
         }
         val format = if (settings.exportFormat == ExportFormat.SCENE_LINEAR_TIFF) {
@@ -750,14 +762,20 @@ internal object LightboxBatchExportController {
         } else {
             settings.exportFormat
         }
+        val effectiveQuality = if (!resolvedWatermark.isNone) {
+            maxOf(settings.exportQuality, 95)
+        } else {
+            settings.exportQuality
+        }
         val options = ExportOptions(
             format = format,
-            jpegQuality = settings.exportQuality,
+            jpegQuality = effectiveQuality,
             size = ExportSize.FULL,
             customLongEdge = 0,
             customName = "",
             border = resolvedFrame.style,
             frame = resolvedFrame.look,
+            watermark = resolvedWatermark,
         )
         val keepGps = settings.exportKeepGps
         val startedAtMs = System.currentTimeMillis()
@@ -988,17 +1006,34 @@ internal object LightboxBatchExportController {
                     image.close()
                 }
                 bitmap = graded
-                val effectiveFrame = options.effectiveFrame()
+                val effectiveWatermark = options.effectiveWatermark()
                 val frameStock = GrainFilmLibrary.exportWatermarkStockName(app, state.filmProfile, state.grainPresetId)
-                val frameCaption = FrameCaptions.text(effectiveFrame.look, srcExif.tags, frameStock)
-                val frameNumber = FilmBorderGeometry.frameNumberFor(record.sourceUri)
-                val (finalBitmap, _) = VoraExportFramePrefs.applyFrame(
-                    photo = graded,
-                    spec = effectiveFrame,
-                    frameNumber = frameNumber,
-                    caption = frameCaption,
-                    defaultEdgeLabel = stripEdgeLabel,
-                )
+                val finalBitmap = if (!effectiveWatermark.isNone) {
+                    val rollFrameNum = CaptureFilmRoll.frameNumberForId(app, record.id)
+                    val wmMeta = com.spectrafilm.app.watermark.WatermarkMetadataFormatter.fromExifTags(
+                        tags = srcExif.tags,
+                        filmName = frameStock,
+                        lightboxFrameNumber = rollFrameNum,
+                    )
+                    com.spectrafilm.app.watermark.WatermarkRenderer.render(
+                        context = app,
+                        photo = graded,
+                        config = effectiveWatermark,
+                        metadata = wmMeta,
+                        analysisCacheKey = record.id,
+                    )?.bitmap ?: graded
+                } else {
+                    val effectiveFrame = options.effectiveFrame()
+                    val frameCaption = FrameCaptions.text(effectiveFrame.look, srcExif.tags, frameStock)
+                    val frameNumber = FilmBorderGeometry.frameNumberFor(record.sourceUri)
+                    VoraExportFramePrefs.applyFrame(
+                        photo = graded,
+                        spec = effectiveFrame,
+                        frameNumber = frameNumber,
+                        caption = frameCaption,
+                        defaultEdgeLabel = stripEdgeLabel,
+                    ).first
+                }
                 if (finalBitmap !== graded) {
                     bitmap = finalBitmap
                     runCatching { if (!graded.isRecycled) graded.recycle() }
@@ -1069,17 +1104,35 @@ internal object LightboxBatchExportController {
                         )
                     }
                     bitmap = graded
-                    val effectiveFrame = options.effectiveFrame()
+                    val effectiveWatermark = options.effectiveWatermark()
                     val frameStock = GrainFilmLibrary.exportWatermarkStockName(app, state.filmProfile, state.grainPresetId)
-                    val frameCaption = FrameCaptions.text(effectiveFrame.look, srcExif.tags, frameStock)
-                    val frameNumber = FilmBorderGeometry.frameNumberFor(record.sourceUri)
-                    val (finalBitmap, borderLayout) = VoraExportFramePrefs.applyFrame(
-                        photo = graded,
-                        spec = effectiveFrame,
-                        frameNumber = frameNumber,
-                        caption = frameCaption,
-                        defaultEdgeLabel = stripEdgeLabel,
-                    )
+                    val (finalBitmap, borderLayout) = if (!effectiveWatermark.isNone) {
+                        val rollFrameNum = CaptureFilmRoll.frameNumberForId(app, record.id)
+                        val wmMeta = com.spectrafilm.app.watermark.WatermarkMetadataFormatter.fromExifTags(
+                            tags = srcExif.tags,
+                            filmName = frameStock,
+                            lightboxFrameNumber = rollFrameNum,
+                        )
+                        val wmRes = com.spectrafilm.app.watermark.WatermarkRenderer.render(
+                            context = app,
+                            photo = graded,
+                            config = effectiveWatermark,
+                            metadata = wmMeta,
+                            analysisCacheKey = record.id,
+                        )
+                        (wmRes?.bitmap ?: graded) to wmRes?.layout?.toGainMapBorderLayoutOrNull(graded.width, graded.height)
+                    } else {
+                        val effectiveFrame = options.effectiveFrame()
+                        val frameCaption = FrameCaptions.text(effectiveFrame.look, srcExif.tags, frameStock)
+                        val frameNumber = FilmBorderGeometry.frameNumberFor(record.sourceUri)
+                        VoraExportFramePrefs.applyFrame(
+                            photo = graded,
+                            spec = effectiveFrame,
+                            frameNumber = frameNumber,
+                            caption = frameCaption,
+                            defaultEdgeLabel = stripEdgeLabel,
+                        )
+                    }
                     if (finalBitmap !== graded) {
                         bitmap = finalBitmap
                         runCatching { if (!graded.isRecycled) graded.recycle() }

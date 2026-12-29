@@ -4,7 +4,6 @@
 <resources>
     <string name="screen_back">Retour</string>
     <string name="screen_close">Fermer</string>
-    <string name="screen_report_issue">Signaler un problème</string>
     <string name="screen_how_to_use_app">Comment utiliser cette app</string>
     <string name="screen_opens_in_browser">S’ouvre dans le navigateur</string>
     <string name="screen_dedication_pixls">Dédié à la communauté pixls.us.</string>
@@ -24,11 +23,9 @@
     <string name="screen_about_title">À propos</string>
     <string name="screen_about_version">Version %1$s (%2$d)</string>
     <string name="screen_about_tagline">Simulation spectrale de film sur votre téléphone. Film modeling powered by spektrafilm.</string>
-    <string name="screen_about_dedication_heading">Dédicace</string>
     <string name="screen_about_thanks_heading">Remerciements</string>
     <string name="screen_about_thanks_body">Ingénierie Android originale par Akshay (Spektrafilm for Android). Film modeling powered by spektrafilm (Andrea Volpato). Flou verre liquide par Haze. Calculs colorimétriques issus de colour-science. Décodage RAW par LibRaw. Merci à la communauté pixls.us.</string>
     <string name="screen_about_author_heading">Auteur</string>
-    <string name="screen_about_license_heading">Licence et code source</string>
     <string name="screen_about_license_body">Le code de l’app est un logiciel libre publié sous GPL-3.0-only.</string>
     <string name="screen_about_reuse_heading">Réutiliser ce code</string>
     <string name="screen_about_reuse_body">Vous pouvez réutiliser ce code, y compris commercialement, sous GPL-3.0-only : votre œuvre est alors aussi sous GPLv3 et vous devez en proposer le code source. Une mention doit être conservée et affichée à vos utilisateurs (une attribution obligatoire au titre de la section 7(b) de la GPLv3) :</string>
@@ -141,11 +138,9 @@
     <string name="screen_howto_s10_title">Crédits</string>
     <string name="screen_howto_s10_p1">Film modeling powered by spektrafilm (Andrea Volpato). La science, les profils de films et les LUT spectrales sont l’œuvre d’Andrea ; Spektrafilm est un portage Android natif de ce moteur, vérifié au bit près par rapport à l’original.</string>
     <string name="screen_howto_s10_p2">Calculs colorimétriques issus de colour-science. Décodage RAW par LibRaw. Logiciel libre sous GPLv3.</string>
-    <string name="screen_settings_title">Paramètres</string>
     <string name="screen_settings_appearance">Apparence</string>
     <string name="screen_settings_theme">Thème</string>
     <string name="screen_settings_dynamic_color">Couleurs Material You</string>
-    <string name="screen_settings_dynamic_color_note">Déduit la palette de votre fond d’écran. Désactivé, le schéma intégré est utilisé.</string>
     <string name="screen_settings_full_screen">Retouche en plein écran</string>
     <string name="screen_settings_full_screen_note">Masque les barres d’état et de navigation pendant la retouche. Balayez depuis un bord pour les afficher.</string>
     <string name="screen_settings_language">Langue de l’app</string>
@@ -154,9 +149,7 @@
     <string name="screen_settings_render_defaults_note">Appliqué au démarrage de l’app. Les retouches par image et les préréglages restent prioritaires.</string>
     <string name="screen_settings_default_output_cs">Espace colorimétrique de sortie par défaut</string>
     <string name="screen_settings_preview_max_size">Taille max. de l’aperçu</string>
-    <string name="screen_settings_preview_max_size_tip">Grand côté de l’aperçu interactif, en pixels.</string>
     <string name="screen_settings_draft_size">Taille du brouillon</string>
-    <string name="screen_settings_draft_size_tip">Grand côté de l’image rapide dessinée pendant que vous faites glisser un curseur, avant l’arrivée du rendu net. Plus petit suit mieux votre doigt ; plus grand anticipe plus fidèlement le résultat final.</string>
     <string name="screen_settings_preview_auto">Taille d’aperçu automatique</string>
     <string name="screen_settings_preview_auto_note">Choisie selon la mémoire, le processeur et l’écran de cet appareil : %1$d px.</string>
     <string name="screen_settings_preview_auto_off_note">Désactivé : la taille ci-dessous est utilisée. Le mode automatique choisirait %1$d px.</string>
@@ -172,14 +165,9 @@
     <string name="screen_settings_keep_gps_note">Désactivé : retire le GPS des exports (recommandé). Les autres données EXIF (appareil, exposition, date) sont toujours conservées.</string>
     <string name="screen_settings_updates_heading">Mises à jour et diagnostics</string>
     <string name="screen_settings_checking">Vérification…</string>
-    <string name="screen_settings_update_check_failed">Vérification impossible (pas de connexion ?).</string>
-    <string name="screen_settings_update_available_tag">Mise à jour disponible : %1$s</string>
-    <string name="screen_settings_up_to_date">À jour (%1$s).</string>
     <string name="screen_settings_check_updates">Rechercher des mises à jour</string>
     <string name="screen_settings_diagnostics_logs">Diagnostics et journaux</string>
-    <string name="screen_settings_update_view">Voir les nouveautés</string>
     <string name="screen_settings_auto_update">Rechercher automatiquement les mises à jour</string>
-    <string name="screen_settings_auto_update_note">Au plus une fois par jour, à l’ouverture de l’app. Interroge GitHub sur la dernière version ; rien sur vous ni sur vos photos n’est envoyé.</string>
     <string name="update_dialog_title">Nouveautés de la %1$s</string>
     <string name="update_dialog_current">Vous utilisez la %1$s.</string>
     <string name="update_no_notes">Cette version n’a pas de notes.</string>
@@ -197,7 +185,6 @@
     <string name="update_failed_verify">Le fichier téléchargé n’est pas la version attendue ; il a été supprimé. Vous pouvez l’installer depuis la page GitHub.</string>
     <string name="update_failed_install">Android n’a pas pu installer la mise à jour. Vous pouvez l’installer depuis la page GitHub.</string>
     <string name="screen_settings_help_heading">Aide et commentaires</string>
-    <string name="screen_settings_view_issues">Voir les tickets</string>
     <string name="screen_settings_source">Code source</string>
     <string name="screen_settings_show_onboarding">Revoir la présentation</string>
     <string name="screen_diag_app_version">App : %1$s</string>

@@ -27,7 +27,6 @@
     <string name="grain_stock_quick_presets_header">快捷胶片预设</string>
     <string name="grain_stock_default_badge">默认</string>
     <string name="grain_camera_lut_switching">正在烘焙 %1$s LUT…</string>
-    <string name="grain_camera_film_picker_cd">切换实时胶片风格</string>
     <string name="grain_editor_mode_pro">切换至专业暗房工具</string>
     <string name="grain_editor_mode_darkroom">返回单拨盘暗房</string>
     <string name="grain_editor_reset_all">恢复当前胶片默认</string>

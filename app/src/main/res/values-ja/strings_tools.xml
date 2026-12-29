@@ -15,9 +15,7 @@
     <string name="tool_export_dimensions">寸法</string>
     <string name="tool_export_long_edge">長辺（px）</string>
     <string name="tool_export_custom_clamp">%1$d〜%2$d pxに制限されます。写真が拡大されることはありません。</string>
-    <string name="tool_export_border_heading">フィルムの縁</string>
     <string name="tool_export_border">縁</string>
-    <string name="tool_export_border_note">写真の周りに追加されるので、切り取られる部分はありません。サイズ制限は縁を含む画像に適用されます。</string>
     <string name="tool_export_border_high_bit_note">縁はJPEG、Ultra HDR、PNGに適用されます。高ビット深度の書き出しは写真のみです。</string>
     <string name="tool_export_border_preview_cd">%1$sの縁を付けた写真のプレビュー</string>
     <string name="tool_export_border_none">なし</string>
@@ -225,8 +223,6 @@
     <string name="tool_export_border_mat">ギャラリーマット</string>
     <string name="tool_export_border_half">ハーフサイズ</string>
     <string name="tool_export_border_rough">ラフな黒縁</string>
-    <string name="frame_style">スタイル</string>
-    <string name="frame_width">縁の幅</string>
     <string name="frame_color">色</string>
     <string name="frame_color_style">スタイル標準</string>
     <string name="frame_color_white">ペーパーホワイト</string>
@@ -236,9 +232,6 @@
     <string name="frame_color_photo">写真から</string>
     <string name="frame_aspect">縦横比に合わせる</string>
     <string name="frame_aspect_original">元のまま</string>
-    <string name="frame_aspect_note">この形になるまでフレームを広げます。写真は切り取られません。</string>
-    <string name="frame_strip_color_note">フィルムストリップはベース色のままです。色は縦横比の余白に使われます。</string>
-    <string name="frame_export_note">フレームは書き出し時に付きます。Ultra HDR、JPEG、PNG に付き、高ビット深度の形式は写真のみを書き出します。</string>
     <string name="frame_preview_cd">選んだフレーム付きの写真</string>
     <string name="frame_caption">キャプション</string>
     <string name="frame_caption_none">なし</string>
@@ -246,14 +239,8 @@
     <string name="frame_caption_date">日付</string>
     <string name="frame_caption_stock">フィルム</string>
     <string name="frame_caption_custom">カスタム</string>
-    <string name="frame_caption_text">キャプションの文字</string>
-    <string name="frame_caption_missing">この写真にはこのキャプションの情報がないため、追加されません。</string>
     <string name="frame_font_sans">サンセリフ</string>
     <string name="frame_font_serif">セリフ</string>
     <string name="frame_font_mono">等幅</string>
-    <string name="frame_markings">エッジマーク</string>
-    <string name="frame_markings_show">エッジマークを表示</string>
-    <string name="frame_markings_label">エッジの文字</string>
     <string name="frame_number">コマ番号</string>
-    <string name="frame_number_note">0 にすると写真から番号を決めます。</string>
 </resources>

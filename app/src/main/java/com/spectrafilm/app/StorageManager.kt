@@ -25,6 +25,7 @@ import com.spectrafilm.app.lightbox.LightboxThumbCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
@@ -105,6 +106,9 @@ internal object StorageManager {
     /** Temp files older than this are treated as abandoned leftovers from killed ops. */
     const val STALE_TEMP_AGE_MS: Long = 2L * 60L * 1000L
 
+    /** Age threshold (24 hours) for idle private temporary/orphan cache housekeeping. */
+    const val ORPHAN_CACHE_TTL_MS: Long = 24L * 60L * 60L * 1000L
+
     /** Minimum interval between mtime updates on repeated cache hits. */
     private const val LRU_TOUCH_INTERVAL_MS: Long = 60_000L
 
@@ -135,17 +139,19 @@ internal object StorageManager {
         val tmp = File(target.parentFile, "${target.name}.${System.nanoTime()}.tmp")
         try {
             FileOutputStream(tmp).use { fos ->
-                check(bitmap.compress(preferredPreviewCompressFormat(), quality.coerceIn(70, 90), fos)) {
+                val bos = BufferedOutputStream(fos, 32 * 1024)
+                check(bitmap.compress(preferredPreviewCompressFormat(), quality.coerceIn(70, 90), bos)) {
                     "预览图 WebP 压缩失败"
                 }
-                fos.flush()
+                bos.flush()
             }
             if (!tmp.renameTo(target)) {
                 FileOutputStream(target).use { fos ->
-                    check(bitmap.compress(preferredPreviewCompressFormat(), quality.coerceIn(70, 90), fos)) {
+                    val bos = BufferedOutputStream(fos, 32 * 1024)
+                    check(bitmap.compress(preferredPreviewCompressFormat(), quality.coerceIn(70, 90), bos)) {
                         "预览图 WebP 写入失败"
                     }
-                    fos.flush()
+                    bos.flush()
                 }
             }
         } finally {
@@ -169,6 +175,173 @@ internal object StorageManager {
         name.endsWith(".tmp") ||
             name.endsWith(".part") ||
             name.contains(".partial-")
+
+    /**
+     * Guards GPU shader / Vulkan pipeline / SPIR-V caches from ever being swept by temp
+     * housekeeping, even if a driver or helper places them under `cacheDir`.
+     */
+    internal fun isProtectedShaderOrPipelineCache(name: String): Boolean {
+        val lower = name.lowercase(Locale.US)
+        return lower.contains("shader") ||
+            lower.contains("pipeline") ||
+            lower.contains("spirv") ||
+            lower.contains("vulkan") ||
+            lower.contains("vk_cache") ||
+            lower.contains("gpu_cache") ||
+            lower.endsWith(".spv") ||
+            lower == "code_cache"
+    }
+
+    /**
+     * Idle-delayed 24h private temporary/cache housekeeping (intended to run on `Dispatchers.IO`
+     * after app startup settles).
+     *
+     * Deletes ONLY files strictly aged >= [maxAgeMs] (default 24h) inside app-private temp/cache
+     * locations that do NOT belong to:
+     *   - any tracked [CaptureFilmRoll] record or valid thumbnail/render,
+     *   - any active develop/export task,
+     *   - any shader / Vulkan pipeline cache,
+     *   - any original negative (DNG/JPG), Sidecar recipe, or external `Pictures/Vora` output.
+     */
+    fun sweepExpiredPrivateTempCaches(
+        context: Context,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = ORPHAN_CACHE_TTL_MS,
+    ): StorageMaintenanceReport = synchronized(maintenanceLock) {
+        val app = context.applicationContext
+        val ttl = maxAgeMs.coerceAtLeast(1L)
+        val exportRunning = ExportWorkRuntime.state.value is ExportRuntimeState.Running
+
+        var removedTemp = 0
+        var removedOrphan = 0
+        var freedBytes = 0L
+
+        fun isExpired(f: File): Boolean = (nowMs - f.lastModified()) >= ttl
+
+        // 1. Loose leftover temp/staging files directly inside app.cacheDir (e.g. vora-exif-seg-*.jpg,
+        //    abandoned *.part / *.tmp). Skip when an export is actively running, and NEVER touch
+        //    directories or shader/pipeline/GPU cache files.
+        if (!exportRunning) {
+            app.cacheDir.listFiles()?.forEach { f ->
+                if (!f.isFile) return@forEach
+                if (isProtectedShaderOrPipelineCache(f.name)) return@forEach
+                if (isExpired(f)) {
+                    val len = f.length().coerceAtLeast(0L)
+                    if (f.delete()) {
+                        removedTemp++
+                        freedBytes += len
+                    }
+                }
+            }
+        }
+
+        // 2. Expired temp/orphan files inside known private cache subdirectories.
+        val cacheSubdirs = listOf(
+            File(app.cacheDir, PROXY_CACHE_DIR),
+            File(app.cacheDir, PRERENDER_DIR),
+        )
+        for (dir in cacheSubdirs) {
+            dir.listFiles()?.forEach { f ->
+                if (!f.isFile || isProtectedShaderOrPipelineCache(f.name)) return@forEach
+                if (isTempFileName(f.name) && isExpired(f)) {
+                    val len = f.length().coerceAtLeast(0L)
+                    if (f.delete()) {
+                        removedTemp++
+                        freedBytes += len
+                    }
+                }
+            }
+        }
+
+        if (!exportRunning) {
+            val exportDir = File(app.cacheDir, EXPORT_CACHE_DIR)
+            exportDir.listFiles()?.forEach { f ->
+                if (!f.isFile || isProtectedShaderOrPipelineCache(f.name)) return@forEach
+                val isOrphanBin = f.name.endsWith(".bin") &&
+                    !File(exportDir, f.name.removeSuffix(".bin") + ".json").isFile
+                if ((isTempFileName(f.name) || isOrphanBin) && isExpired(f)) {
+                    val len = f.length().coerceAtLeast(0L)
+                    if (f.delete()) {
+                        if (isTempFileName(f.name)) removedTemp++ else removedOrphan++
+                        freedBytes += len
+                    }
+                }
+            }
+        }
+
+        // 3. Expired (>24h) orphan renders & thumbnails not linked to any CaptureFilmRoll record
+        //    and not belonging to an in-progress develop job. Valid DB records & active thumbs
+        //    are strictly preserved.
+        CaptureFilmRoll.ensureLoaded(app)
+        val records = CaptureFilmRoll.records.value
+        val activeRenderPaths = records.mapNotNull { it.renderedFilePath }.toHashSet()
+        val activeThumbPaths = records.mapNotNull { it.thumbFilePath }.toHashSet()
+        val activeIds = records.map { it.id }.toHashSet()
+
+        File(app.filesDir, RENDERS_DIR).listFiles()?.forEach { f ->
+            if (!f.isFile || !isExpired(f)) return@forEach
+            if (isTempFileName(f.name)) {
+                val len = f.length().coerceAtLeast(0L)
+                if (f.delete()) {
+                    removedTemp++
+                    freedBytes += len
+                }
+                return@forEach
+            }
+            val baseId = f.name.substringBeforeLast('.')
+            if (f.absolutePath in activeRenderPaths ||
+                baseId in activeIds ||
+                com.spectrafilm.app.camera.CameraDevelopQueue.isRecordActive(baseId)
+            ) {
+                return@forEach
+            }
+            val len = f.length().coerceAtLeast(0L)
+            if (f.delete()) {
+                LightboxThumbCache.evict(f.absolutePath)
+                removedOrphan++
+                freedBytes += len
+            }
+        }
+
+        File(app.filesDir, THUMBS_DIR).listFiles()?.forEach { f ->
+            if (!f.isFile || !isExpired(f)) return@forEach
+            if (isTempFileName(f.name)) {
+                val len = f.length().coerceAtLeast(0L)
+                if (f.delete()) {
+                    removedTemp++
+                    freedBytes += len
+                }
+                return@forEach
+            }
+            val baseId = f.name.substringBefore('_')
+            if (f.absolutePath in activeThumbPaths ||
+                baseId in activeIds ||
+                com.spectrafilm.app.camera.CameraDevelopQueue.isRecordActive(baseId)
+            ) {
+                return@forEach
+            }
+            val len = f.length().coerceAtLeast(0L)
+            if (f.delete()) {
+                LightboxThumbCache.evict(f.absolutePath)
+                removedOrphan++
+                freedBytes += len
+            }
+        }
+
+        val report = StorageMaintenanceReport(
+            removedTempFiles = removedTemp,
+            removedOrphanCacheFiles = removedOrphan,
+            evictedLruFiles = 0,
+            freedBytes = freedBytes,
+        )
+        if (report.freedBytes > 0L) {
+            Diag.i(
+                "StorageManager 24h idle sweep: temp=${report.removedTempFiles} " +
+                    "orphan=${report.removedOrphanCacheFiles} freed=${formatBytes(report.freedBytes)}",
+            )
+        }
+        report
+    }
 
     /** Inspect current storage usage without modifying any files. */
     fun inspectUsage(context: Context): StorageUsageBreakdown {

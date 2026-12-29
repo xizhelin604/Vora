@@ -58,13 +58,18 @@ shared float s_max[WG];
 #define MODE_LOG10   6u   // log10(max(src, 0) + 1e-10), the exposure bridge
 #define MODE_LAYERS  7u   // density_cmy -> the 9 per-sublayer densities
 #define MODE_SUBC    8u   // dst[p,c] = src[p,c] - k[c], a per-CHANNEL constant
+#define MODE_DIR_POINTWISE 9u   // resident pointwise DIR couplers: src=density, tc_lut=log_raw, curves=[axis|dc0|meta]
+#define MODE_DIR_CORR      10u  // resident spatial DIR step 1: src=density -> dst=silver@M, curves=[meta]
+#define MODE_DIR_APPLY     11u  // resident spatial DIR step 2: src=diffused_corr, tc_lut=log_raw, curves=[axis|dc0]
+#define MODE_CAT02_SRGB    12u  // resident scan tail: Mc*src -> sRGB CCTF + clip[0,1], curves=[Mc(9)]
 
 // MODE_SUBC exists because "subtract a constant" is not one constant: the grain
 // stage's tail is `out -= density_min[c]`, three different values indexed by
 // channel. A single-scalar subtract would be quietly wrong on two channels out
 // of three, which is the kind of error that survives a mean check.
 
-#define FLAG_POSITIVE 2u  // positive film: negate the query AND the axis
+#define FLAG_POSITIVE    2u  // positive film: negate the query AND the axis
+#define FLAG_CCTF_ENCODE 4u  // MODE_CAT02_SRGB: apply Mc + sRGB CCTF before clamp
 
 // MODE_LAYERS IS THE GRAIN SAMPLER'S INPUT, and the largest CPU item left in the
 // grain stage: nine interpolations per pixel (3 channels x 3 sublayers), which
@@ -241,6 +246,92 @@ void main() {
         dst[p * 3u + 0u] = finite_or(src[p * 3u + 0u] - pc.sub_c0, 0.0);
         dst[p * 3u + 1u] = finite_or(src[p * 3u + 1u] - pc.sub_c1, 0.0);
         dst[p * 3u + 2u] = finite_or(src[p * 3u + 2u] - pc.sub_c2, 0.0);
+        return;
+    }
+
+    if (pc.mode == MODE_DIR_POINTWISE) {
+        // Resident pointwise DIR couplers: src = density_cmy, tc_lut = log_raw,
+        // curves = [axis(n*3) | dc0(n*3) | meta(16: M[9], dmax[3], shift, positive)].
+        if (p >= pc.npix) return;
+        int mo = pc.n * 6;
+        float d0 = finite_or(src[p * 3u + 0u], 0.0);
+        float d1 = finite_or(src[p * 3u + 1u], 0.0);
+        float d2 = finite_or(src[p * 3u + 2u], 0.0);
+        bool pos = curves[mo + 13] > 0.5;
+        float s0 = pos ? (curves[mo + 9]  - d0) : d0;
+        float s1 = pos ? (curves[mo + 10] - d1) : d1;
+        float s2 = pos ? (curves[mo + 11] - d2) : d2;
+        float sh = curves[mo + 12];
+        if (sh != 0.0) {
+            s0 += sh * s0 * s0;
+            s1 += sh * s1 * s1;
+            s2 += sh * s2 * s2;
+        }
+        float c0 = s0 * curves[mo + 0] + s1 * curves[mo + 3] + s2 * curves[mo + 6];
+        float c1 = s0 * curves[mo + 1] + s1 * curves[mo + 4] + s2 * curves[mo + 7];
+        float c2 = s0 * curves[mo + 2] + s1 * curves[mo + 5] + s2 * curves[mo + 8];
+        float lr0 = finite_or(tc_lut[p * 3u + 0u], 0.0) - c0;
+        float lr1 = finite_or(tc_lut[p * 3u + 1u], 0.0) - c1;
+        float lr2 = finite_or(tc_lut[p * 3u + 2u], 0.0) - c2;
+        dst[p * 3u + 0u] = finite_or(interp_curve(lr0, 0), 1e4);
+        dst[p * 3u + 1u] = finite_or(interp_curve(lr1, 1), 1e4);
+        dst[p * 3u + 2u] = finite_or(interp_curve(lr2, 2), 1e4);
+        return;
+    }
+
+    if (pc.mode == MODE_DIR_CORR) {
+        // Resident spatial DIR step 1: src = density_cmy -> dst = silver @ M.
+        // curves = [M[9], dmax[3], shift, positive].
+        if (p >= pc.npix) return;
+        float d0 = finite_or(src[p * 3u + 0u], 0.0);
+        float d1 = finite_or(src[p * 3u + 1u], 0.0);
+        float d2 = finite_or(src[p * 3u + 2u], 0.0);
+        bool pos = curves[13] > 0.5;
+        float s0 = pos ? (curves[9]  - d0) : d0;
+        float s1 = pos ? (curves[10] - d1) : d1;
+        float s2 = pos ? (curves[11] - d2) : d2;
+        float sh = curves[12];
+        if (sh != 0.0) {
+            s0 += sh * s0 * s0;
+            s1 += sh * s1 * s1;
+            s2 += sh * s2 * s2;
+        }
+        dst[p * 3u + 0u] = finite_or(s0 * curves[0] + s1 * curves[3] + s2 * curves[6], 0.0);
+        dst[p * 3u + 1u] = finite_or(s0 * curves[1] + s1 * curves[4] + s2 * curves[7], 0.0);
+        dst[p * 3u + 2u] = finite_or(s0 * curves[2] + s1 * curves[5] + s2 * curves[8], 0.0);
+        return;
+    }
+
+    if (pc.mode == MODE_DIR_APPLY) {
+        // Resident spatial DIR step 2: src = diffused correction, tc_lut = log_raw,
+        // curves = [axis(n*3) | dc0(n*3)].
+        if (p >= pc.npix) return;
+        float lr0 = finite_or(tc_lut[p * 3u + 0u], 0.0) - finite_or(src[p * 3u + 0u], 0.0);
+        float lr1 = finite_or(tc_lut[p * 3u + 1u], 0.0) - finite_or(src[p * 3u + 1u], 0.0);
+        float lr2 = finite_or(tc_lut[p * 3u + 2u], 0.0) - finite_or(src[p * 3u + 2u], 0.0);
+        dst[p * 3u + 0u] = finite_or(interp_curve(lr0, 0), 1e4);
+        dst[p * 3u + 1u] = finite_or(interp_curve(lr1, 1), 1e4);
+        dst[p * 3u + 2u] = finite_or(interp_curve(lr2, 2), 1e4);
+        return;
+    }
+
+    if (pc.mode == MODE_CAT02_SRGB) {
+        // Resident linear RGB -> optional CAT02 round-trip + sRGB CCTF -> clamp [0, 1].
+        if (p >= pc.npix) return;
+        float r0 = finite_or(src[p * 3u + 0u], 0.0);
+        float r1 = finite_or(src[p * 3u + 1u], 0.0);
+        float r2 = finite_or(src[p * 3u + 2u], 0.0);
+        if ((pc.flags & FLAG_CCTF_ENCODE) != 0u) {
+            float a0 = curves[0] * r0 + curves[1] * r1 + curves[2] * r2;
+            float a1 = curves[3] * r0 + curves[4] * r1 + curves[5] * r2;
+            float a2 = curves[6] * r0 + curves[7] * r1 + curves[8] * r2;
+            r0 = (a0 <= 0.0031308) ? (12.92 * a0) : (1.055 * pow(max(a0, 0.0), 1.0 / 2.4) - 0.055);
+            r1 = (a1 <= 0.0031308) ? (12.92 * a1) : (1.055 * pow(max(a1, 0.0), 1.0 / 2.4) - 0.055);
+            r2 = (a2 <= 0.0031308) ? (12.92 * a2) : (1.055 * pow(max(a2, 0.0), 1.0 / 2.4) - 0.055);
+        }
+        dst[p * 3u + 0u] = clamp(finite_or(r0, 0.0), 0.0, 1.0);
+        dst[p * 3u + 1u] = clamp(finite_or(r1, 0.0), 0.0, 1.0);
+        dst[p * 3u + 2u] = clamp(finite_or(r2, 0.0), 0.0, 1.0);
         return;
     }
 
