@@ -1337,6 +1337,12 @@ internal fun EditorScreen(
             true
         }
     }
+    // Ensure film roll index is loaded even when Process Death restores directly into Editor.
+    LaunchedEffect(ctx) {
+        withContext(dispatchers.io) {
+            CaptureFilmRoll.ensureLoaded(ctx.applicationContext)
+        }
+    }
     // Observe the Lightbox roll so the "重冲" button reflects full-res re-develop progress live.
     val filmRollRecords by CaptureFilmRoll.records.collectAsStateWithLifecycle()
     val currentRollRecord = remember(filmRollRecords, sourceUri) {
@@ -1719,31 +1725,36 @@ internal fun EditorScreen(
                     existingPresets = customPresets,
                     onConfirmSave = { trimmedName, allowOverwrite ->
                         val look = CustomPresetLookParams.fromParamsState(state)
-                        when (
-                            val result = ctx.appContainer.customPresets.saveOrOverwrite(
+                        scope.launch {
+                            val saveOutcome = ctx.appContainer.customPresets.saveOrOverwriteIo(
                                 rawName = trimmedName,
                                 baseFilmId = baseId,
                                 look = look,
                                 allowOverwrite = allowOverwrite,
                             )
-                        ) {
-                            is CustomPresetSaveResult.Saved -> {
-                                state.customPresetId = result.preset.id
-                                state.customPresetName = result.preset.name
-                                liveCursorMutated = true
-                                VoraHaptics.performAdjustActivated(ctx, view)
-                                val msg = if (result.overwritten) {
-                                    "已覆盖更新预设「${result.preset.name}」"
-                                } else {
-                                    "已保存预设「${result.preset.name}」"
-                                }
-                                scope.showEditorMessage(snackbarHost, msg)
-                                proSaveCustomPresetOpen = false
-                                ctx.appContainer.processScope.launch(dispatchers.default) {
-                                    CustomPresetLutCache.getOrBakeViewfinderLut(ctx, result.preset)
+                            saveOutcome.onFailure { err ->
+                                scope.showEditorMessage(snackbarHost, "保存预设失败：${err.message ?: "存储异常"}")
+                            }.onSuccess { result ->
+                                when (result) {
+                                    is CustomPresetSaveResult.Saved -> {
+                                        state.customPresetId = result.preset.id
+                                        state.customPresetName = result.preset.name
+                                        liveCursorMutated = true
+                                        VoraHaptics.performAdjustActivated(ctx, view)
+                                        val msg = if (result.overwritten) {
+                                            "已覆盖更新预设「${result.preset.name}」"
+                                        } else {
+                                            "已保存预设「${result.preset.name}」"
+                                        }
+                                        scope.showEditorMessage(snackbarHost, msg)
+                                        proSaveCustomPresetOpen = false
+                                        ctx.appContainer.processScope.launch(dispatchers.default) {
+                                            CustomPresetLutCache.getOrBakeViewfinderLut(ctx, result.preset)
+                                        }
+                                    }
+                                    else -> Unit
                                 }
                             }
-                            else -> Unit
                         }
                     },
                     onDismiss = { proSaveCustomPresetOpen = false },

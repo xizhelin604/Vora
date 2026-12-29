@@ -84,7 +84,7 @@ internal object PhoneGallery {
      * the selection, restoring asks for the photo again like any revoked source.
      */
     fun isReadable(context: Context, uri: String): Boolean =
-        uri.startsWith("content://media/external") && access(context) != GalleryAccess.NONE
+        uri.startsWith("content://media/external") && access(context) == GalleryAccess.FULL
 
     /** Width over height as shown, from MediaStore's size and rotation; null when unknown. */
     internal fun aspectOf(width: Int, height: Int, orientation: Int): Float? {

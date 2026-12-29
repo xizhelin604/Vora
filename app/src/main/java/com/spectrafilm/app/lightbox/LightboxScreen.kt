@@ -156,6 +156,7 @@ import com.spectrafilm.app.rememberVoraFrameCaption
 import com.spectrafilm.app.toGroups
 import com.spectrafilm.app.voraSmokedGlass
 import com.spectrafilm.app.camera.CameraDevelopQueue
+import com.spectrafilm.app.appContainer
 import com.spectrafilm.app.camera.CaptureFilmRoll
 import com.spectrafilm.app.camera.CapturedPhotoRecord
 import com.spectrafilm.app.camera.DevelopStatus
@@ -874,7 +875,10 @@ internal fun LightboxScreen(
                         onClick = {
                             failedDialogRecord = null
                             LightboxThumbCache.evict(rec.thumbFilePath)
-                            CaptureFilmRoll.removeById(appContext, rec.id)
+                            val container = appContext.appContainer
+                            container.processScope.launch(container.dispatchers.io) {
+                                CaptureFilmRoll.removeById(appContext, rec.id)
+                            }
                         },
                     ) {
                         Text(

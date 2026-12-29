@@ -122,6 +122,7 @@ internal object CustomPresetLutCache {
             val baked = runCatching {
                 withContext(Dispatchers.Default) { baker() }
             }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 runCatching { Diag.w("CustomPresetLutCache bake failed ($key): ${err.message}") }
             }.getOrNull() ?: return@withLock null
 
@@ -186,6 +187,7 @@ internal object CustomPresetLutCache {
                 bakeViewfinderLut(app, synthetic)
             }
         }.onFailure { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
             runCatching { Diag.w("CustomPresetLutCache live bake failed: ${err.message}") }
         }.getOrNull()
     }

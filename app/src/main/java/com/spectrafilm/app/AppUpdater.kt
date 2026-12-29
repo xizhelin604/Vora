@@ -59,13 +59,13 @@ object AppUpdater {
     private const val READ_TIMEOUT_MS = 5_000
     private const val API_HOST = "api.github.com"
     private const val BROWSER_HOST = "github.com"
-    private const val REPOSITORY_PATH = "/thetechgeekko/Spektrafilm-android"
+    private const val REPOSITORY_PATH = "/xizhelin604/Vora"
     private val SHA256_DIGEST = Regex("""sha256:([0-9a-f]{64})""")
     private val HTML_COMMENT = Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL)
     private const val LATEST_API =
-        "https://api.github.com/repos/thetechgeekko/Spektrafilm-android/releases/latest"
+        "https://api.github.com/repos/xizhelin604/Vora/releases/latest"
     private val STABLE_TAG = Regex(
-        """v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)""",
+        """v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:[1-9]\d*))?""",
     )
 
     /**
@@ -250,23 +250,34 @@ object AppUpdater {
         }
     }
 
-    /** True if [tag] is a strictly newer semver than installed [current]. */
+    /** True if [tag] is a strictly newer semver (or numeric build suffix `-N`) than installed [current]. */
     internal fun isNewer(current: String, tag: String): Boolean {
-        val installed = parseSemver(current) ?: return false
-        val available = parseSemver(tag) ?: return false
+        val installed = parseVersion(current) ?: return false
+        val available = parseVersion(tag) ?: return false
         for (i in 0 until 3) {
-            if (available[i] != installed[i]) return available[i] > installed[i]
+            if (available.semver[i] != installed.semver[i]) {
+                return available.semver[i] > installed.semver[i]
+            }
         }
-        return false
+        val instBuild = installed.buildNumber
+        val availBuild = available.buildNumber
+        return instBuild != null && availBuild != null && availBuild > instBuild
     }
 
-    /** Parse `v1.2.3` / `1.2.3`; missing minor or patch components are zero. */
-    private fun parseSemver(value: String): IntArray? {
-        val core = value.trim().removePrefix("v").substringBefore('-').substringBefore('+')
+    private class ParsedVersion(val semver: IntArray, val buildNumber: Int?)
+
+    /** Parse `v1.2.3`, `1.2.3`, or `v1.2.3-16`; missing minor or patch components are zero. */
+    private fun parseVersion(value: String): ParsedVersion? {
+        val stripped = value.trim().removePrefix("v").substringBefore('+')
+        val dashIdx = stripped.indexOf('-')
+        val core = if (dashIdx >= 0) stripped.substring(0, dashIdx) else stripped
+        val suffix = if (dashIdx >= 0) stripped.substring(dashIdx + 1) else null
         val parts = core.split('.')
         if (parts.size !in 1..3 || parts.any { it.isEmpty() || it.any { c -> !c.isDigit() } }) {
             return null
         }
-        return IntArray(3) { index -> parts.getOrNull(index)?.toIntOrNull() ?: 0 }
+        val semver = IntArray(3) { index -> parts.getOrNull(index)?.toIntOrNull() ?: 0 }
+        val buildNum = suffix?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toIntOrNull()
+        return ParsedVersion(semver, buildNum)
     }
 }

@@ -180,10 +180,23 @@ internal fun LibraryFolderAndAlbums(
     }
     var addToAlbum by remember { mutableStateOf<List<AlbumItem>?>(null) }
     var newAlbumFor by remember { mutableStateOf<List<AlbumItem>?>(null) }
+    val pickerScope = rememberCoroutineScope()
+    fun launchPickerSafely(block: () -> Unit) {
+        runCatching(block).onFailure { err ->
+            if (err is android.content.ActivityNotFoundException) {
+                Diag.w("Library picker unavailable: ${err.message}")
+                pickerScope.launch {
+                    snackbar.showSnackbar("当前系统未安装可用的文件或相册选择器")
+                }
+            } else {
+                throw err
+            }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         if (tree != null) vm.chooseFolder(tree.toString())
     }
-    val choose = { picker.launch(state.treeUri?.let(Uri::parse)) }
+    val choose = { launchPickerSafely { picker.launch(state.treeUri?.let(Uri::parse)) } }
     // The Library is where photos are opened from: one photo from anywhere on the phone,
     // beside the folder of frames. Routed through onOpen like a tapped frame.
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -255,17 +268,21 @@ internal fun LibraryFolderAndAlbums(
             if (!selecting && !gallerySelecting) {
                 LibraryFabMenu(
                     onOpenPhoto = {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
+                        launchPickerSafely {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        }
                     },
-                    onOpenRaw = { rawPicker.launch(arrayOf("*/*")) },
+                    onOpenRaw = { launchPickerSafely { rawPicker.launch(arrayOf("*/*")) } },
                     onImportPhotos = {
-                        importPhotos.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
+                        launchPickerSafely {
+                            importPhotos.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        }
                     },
-                    onImportFiles = { importFiles.launch(arrayOf("*/*")) },
+                    onImportFiles = { launchPickerSafely { importFiles.launch(arrayOf("*/*")) } },
                     onChooseFolder = choose,
                 )
             }

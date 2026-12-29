@@ -257,7 +257,7 @@ internal object RicohNegativePipeline {
      *   4. GradeCache / masked path: parallel 4096-LUT `linearProPhotoToSrgbBuffer` ->
      *      [onPristineBuffer] -> fused [RicohNegativeGrade] + [MaskCompositor] -> [Bitmap].
      */
-    fun renderJpgDirectToBitmap(
+    suspend fun renderJpgDirectToBitmap(
         src: LinearImage,
         params: SpektraParams,
         config: RicohNegativeGradeConfig,
@@ -313,7 +313,7 @@ internal object RicohNegativePipeline {
      * Zero-intermediate-buffer single-pass fused JPG Negative render directly into ARGB_8888 [Bitmap]:
      * `ProPhoto linear -> sRGB (4096 LUT) -> 33^3 Negative LUT -> r^2 Vignette -> Tiled Grain -> ARGB`.
      */
-    private fun renderJpgFusedDirectToBitmap(
+    private suspend fun renderJpgFusedDirectToBitmap(
         src: LinearImage,
         config: RicohNegativeGradeConfig,
         skipSpatialGrain: Boolean,
@@ -503,7 +503,7 @@ internal object RicohNegativePipeline {
 
         src.acquireDataLease().use { srcLease ->
             val srcData = srcLease.data
-            FastSpatialFilmFx.parallelRows(height = h, pixelCount = w * h) { startRow, endRow ->
+            FastSpatialFilmFx.parallelRowsSync(height = h, pixelCount = w * h) { startRow, endRow ->
                 val sf = srcData.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
                 val df = dst.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
                 val inRow = FloatArray(w * 3)
@@ -564,7 +564,7 @@ internal object RicohNegativePipeline {
         val invW = if (width > 1) 1f / (width - 1).toFloat() else 0f
         val invH = if (height > 1) 1f / (height - 1).toFloat() else 0f
 
-        FastSpatialFilmFx.parallelRows(height = height, pixelCount = width * height) { startRow, endRow ->
+        FastSpatialFilmFx.parallelRowsSync(height = height, pixelCount = width * height) { startRow, endRow ->
             val fb = baseSlice.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
             val rowBuf = FloatArray(width * 3)
             var y = startRow

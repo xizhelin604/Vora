@@ -532,8 +532,14 @@ internal object StorageManager {
         deletedFiles += (prerenderCountBefore - prerenderFilesAfter.size).coerceAtLeast(0)
 
         // 3. Stale temp files in cacheDir root and private directories (NEVER touching valid originals/recipes)
+        val now = System.currentTimeMillis()
+        val activeJobs = com.spectrafilm.app.camera.CameraDevelopQueue.uiState.value.pendingCount > 0 ||
+            ExportWorkRuntime.state.value is ExportRuntimeState.Running
+        fun canDeleteTemp(f: File): Boolean =
+            !activeJobs || now - f.lastModified() >= STALE_TEMP_AGE_MS
+
         app.cacheDir.listFiles()?.forEach { f ->
-            if (f.isFile) {
+            if (f.isFile && (!isTempFileName(f.name) || canDeleteTemp(f))) {
                 val len = f.length().coerceAtLeast(0L)
                 if (f.delete()) {
                     freedBytes += len
@@ -549,7 +555,7 @@ internal object StorageManager {
         )
         for (dir in tempOnlyDirs) {
             dir.listFiles()?.forEach { f ->
-                if (f.isFile && isTempFileName(f.name)) {
+                if (f.isFile && isTempFileName(f.name) && canDeleteTemp(f)) {
                     val len = f.length().coerceAtLeast(0L)
                     if (f.delete()) {
                         freedBytes += len
@@ -653,6 +659,14 @@ internal object StorageManager {
         thumbsDir.listFiles()?.forEach { f ->
             if (!f.isFile || isTempFileName(f.name)) return@forEach
             if (f.absolutePath !in activeThumbPaths) {
+                val baseId = f.name.substringBefore('_')
+                val belongsToActive = baseId in activeIds
+                val isDeveloping = com.spectrafilm.app.camera.CameraDevelopQueue.isRecordActive(baseId)
+                val recordHasThumb = belongsToActive && activeThumbPaths.any { it.contains("/${baseId}_") }
+                if (isDeveloping) return@forEach
+                if (belongsToActive && !recordHasThumb && now - f.lastModified() < staleTempAgeMs) {
+                    return@forEach
+                }
                 val len = f.length().coerceAtLeast(0L)
                 if (f.delete()) {
                     LightboxThumbCache.evict(f.absolutePath)

@@ -78,6 +78,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -128,6 +129,10 @@ internal object CameraDevelopQueue {
     private val queue = Channel<DevelopJob>(Channel.UNLIMITED)
     private val staleThumbMutex = Mutex()
     private val inFlightThumbRefreshes = ConcurrentHashMap.newKeySet<String>()
+    private val activeRecordIds = ConcurrentHashMap.newKeySet<String>()
+
+    fun isRecordActive(recordId: String): Boolean =
+        recordId in activeRecordIds || recordId in inFlightThumbRefreshes
 
     private val _uiState = MutableStateFlow(DevelopQueueUiState())
     val uiState: StateFlow<DevelopQueueUiState> = _uiState.asStateFlow()
@@ -745,8 +750,6 @@ internal object CameraDevelopQueue {
 
             val thumbFile = thumbFileFor(app, record.id, configHash)
             StorageManager.writePreviewAtomically(thumbFile, thumbCopy)
-            deleteObsoleteThumbs(app, record.id, thumbFile)
-            StorageManager.enforcePreviewCacheBudgetThrottled(app)
 
             val label = GrainFilmLibrary.displayNameForState(
                 app,
@@ -760,7 +763,9 @@ internal object CameraDevelopQueue {
                 LightboxThumbCache.cacheKey(thumbFile.absolutePath, configHash, nextRevision),
                 thumbCopy,
             )
+            var recordStillPresent = false
             CaptureFilmRoll.updateById(app, record.id) { cur ->
+                recordStillPresent = true
                 val curThumbExists = cur.thumbFilePath?.let { File(it).isFile } == true
                 if (cur.status != DevelopStatus.READY || (cur.renderConfigHash == configHash && curThumbExists)) cur
                 else cur.copy(
@@ -771,6 +776,13 @@ internal object CameraDevelopQueue {
                     revision = nextRevision,
                 )
             }
+            if (!recordStillPresent) {
+                runCatching { thumbFile.delete() }
+                LightboxThumbCache.evict(thumbFile.absolutePath)
+                return
+            }
+            deleteObsoleteThumbs(app, record.id, thumbFile)
+            StorageManager.enforcePreviewCacheBudgetThrottled(app)
             Diag.i("CameraDevelopQueue refreshed stale thumbnail id=${record.id} hash=$configHash")
         }
     }
@@ -802,15 +814,17 @@ internal object CameraDevelopQueue {
     }
 
     fun clearLastError() {
-        _uiState.value = _uiState.value.copy(lastError = null)
+        _uiState.update { it.copy(lastError = null) }
     }
 
     private fun submitJob(job: DevelopJob) {
-        _uiState.value = _uiState.value.copy(
-            pendingCount = _uiState.value.pendingCount + 1,
-            activeStage = _uiState.value.activeStage ?: "准备显影...",
-            lastError = null,
-        )
+        _uiState.update { cur ->
+            cur.copy(
+                pendingCount = cur.pendingCount + 1,
+                activeStage = cur.activeStage ?: "准备显影...",
+                lastError = null,
+            )
+        }
         queue.trySend(job)
     }
 
@@ -819,25 +833,32 @@ internal object CameraDevelopQueue {
         val container = app.appContainer
         container.processScope.launch(container.dispatchers.default) {
             for (job in queue) {
-                runCatching { processOne(job) }
-                    .onFailure { err ->
-                        Diag.e("CameraDevelopQueue job ${job.id} (${job.displayName}) failed", err)
-                        val msg = friendlyDevelopError(err, job.displayName, job.isRaw)
-                        CaptureFilmRoll.updateById(job.app, job.id) { rec ->
-                            rec.copy(
-                                status = DevelopStatus.FAILED,
-                                stageText = "",
-                                progress = 0f,
-                                errorMessage = msg,
-                            )
+                activeRecordIds.add(job.id)
+                try {
+                    runCatching { processOne(job) }
+                        .onFailure { err ->
+                            Diag.e("CameraDevelopQueue job ${job.id} (${job.displayName}) failed", err)
+                            val msg = friendlyDevelopError(err, job.displayName, job.isRaw)
+                            CaptureFilmRoll.updateById(job.app, job.id) { rec ->
+                                rec.copy(
+                                    status = DevelopStatus.FAILED,
+                                    stageText = "",
+                                    progress = 0f,
+                                    errorMessage = msg,
+                                )
+                            }
+                            _uiState.update { it.copy(lastError = msg) }
                         }
-                        _uiState.value = _uiState.value.copy(lastError = msg)
+                } finally {
+                    activeRecordIds.remove(job.id)
+                    _uiState.update { cur ->
+                        val remaining = (cur.pendingCount - 1).coerceAtLeast(0)
+                        cur.copy(
+                            pendingCount = remaining,
+                            activeStage = if (remaining == 0) null else cur.activeStage,
+                        )
                     }
-                val remaining = (_uiState.value.pendingCount - 1).coerceAtLeast(0)
-                _uiState.value = _uiState.value.copy(
-                    pendingCount = remaining,
-                    activeStage = if (remaining == 0) null else _uiState.value.activeStage,
-                )
+                }
             }
         }
     }
@@ -875,8 +896,13 @@ internal object CameraDevelopQueue {
         val totalStartNs = System.nanoTime()
 
         fun updateStage(label: String, progress: Float) {
-            _uiState.value = _uiState.value.copy(activeStage = label)
+            _uiState.update { it.copy(activeStage = label) }
             CaptureFilmRoll.updateById(app, job.id) { it.copy(stageText = label, progress = progress) }
+        }
+
+        if (CaptureFilmRoll.records.value.none { it.id == job.id }) {
+            Diag.i("CameraDevelopQueue skipping removed record id=${job.id}")
+            return
         }
 
         // Coordinate with ExportWorkRuntime so full-resolution camera develop and full-resolution
@@ -1336,6 +1362,10 @@ internal object CameraDevelopQueue {
                 outHeight = bmp.height
 
                 val tCodec0 = System.nanoTime()
+                if (CaptureFilmRoll.records.value.none { it.id == job.id }) {
+                    Diag.i("CameraDevelopQueue record ${job.id} deleted during develop; aborting encode")
+                    return
+                }
                 val rendersDir = File(app.filesDir, RENDERS_DIR).apply { mkdirs() }
                 renderFile = File(rendersDir, "${job.id}.${StorageManager.PREVIEW_FILE_EXT}")
                 thumbFile = thumbFileFor(app, job.id, configHash)
@@ -1415,7 +1445,15 @@ internal object CameraDevelopQueue {
             )
 
             val prevRecord = CaptureFilmRoll.records.value.firstOrNull { it.id == job.id }
-            val nextRevision = (prevRecord?.revision ?: 0L) + 1L
+            if (prevRecord == null) {
+                Diag.i("CameraDevelopQueue record ${job.id} deleted before finalize; cleaning up outputs")
+                runCatching { renderFile.delete() }
+                runCatching { thumbFile.delete() }
+                galleryPublishTemp?.let { runCatching { it.delete() } }
+                galleryPublishTemp = null
+                return
+            }
+            val nextRevision = prevRecord.revision + 1L
             LightboxThumbCache.evict(prevRecord?.thumbFilePath)
             LightboxThumbCache.evict(thumbFile.absolutePath)
             cachedThumbBitmap?.let { thumbBmp ->
@@ -1460,11 +1498,13 @@ internal object CameraDevelopQueue {
                     errorMessage = null,
                 )
             }
-            _uiState.value = _uiState.value.copy(
-                lastCompletedId = job.id,
-                lastCompletedMs = totalMs,
-                lastError = null,
-            )
+            _uiState.update {
+                it.copy(
+                    lastCompletedId = job.id,
+                    lastCompletedMs = totalMs,
+                    lastError = null,
+                )
+            }
 
             // Publish EXIF-tagged full-res JPEG to MediaStore (deleting its temp stage immediately)
             // and enforce the global 300 MiB preview cache LRU budget off the critical path.

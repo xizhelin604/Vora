@@ -474,7 +474,22 @@ internal object CameraCapabilityProber {
             }
         }
 
-        val sortedRear = deduplicateCandidates(finalRearCandidates).sortedBy { it.equiv35mmMm }
+        var sortedRear = deduplicateCandidates(finalRearCandidates).sortedBy { it.equiv35mmMm }
+        if (sortedRear.isEmpty()) {
+            // P1-3: Fallback basic JPEG lens if every rear camera was filtered out due to missing HAL tags.
+            val fallbackRear = descriptors
+                .filter { it.facing == ProbedLensFacing.BACK && it.openable }
+                .sortedWith(
+                    compareByDescending<ProbedCameraDescriptor> { it.isInCameraIdList }
+                        .thenByDescending { maxCapturePixels(it) },
+                )
+                .firstNotNullOfOrNull { d ->
+                    buildFallbackCandidate(desc = d, isFront = false)
+                }
+            if (fallbackRear != null) {
+                sortedRear = listOf(fallbackRear)
+            }
+        }
 
         // Determine the 1x primary wide reference focal length (closest to 24mm within 19..34mm).
         val mainCandidate = sortedRear
@@ -520,16 +535,25 @@ internal object CameraCapabilityProber {
         val bestFront = frontCandidates
             .sortedWith(
                 compareByDescending<CandidateLens> { it.isRaw }
-                    .thenBy { it.aperture }
+                    .thenBy { if (it.aperture > 0.1f) it.aperture else Float.MAX_VALUE }
                     .thenByDescending { it.captureSize.pixels },
             )
             .firstOrNull()
-            ?.toProbedLensSpec(zoomLabel = "1x", logicalFallback = null)
+            ?: descriptors
+                .filter { it.facing == ProbedLensFacing.FRONT && it.openable }
+                .sortedWith(
+                    compareByDescending<ProbedCameraDescriptor> { it.isInCameraIdList }
+                        .thenByDescending { maxCapturePixels(it) },
+                )
+                .firstNotNullOfOrNull { d ->
+                    buildFallbackCandidate(desc = d, isFront = true)
+                }
+        val bestFrontSpec = bestFront?.toProbedLensSpec(zoomLabel = "1x", logicalFallback = null)
 
         return ProbedCatalogResult(
             rearLenses = rearSpecs,
             defaultRearIndex = defaultIdx,
-            frontLens = bestFront,
+            frontLens = bestFrontSpec,
         )
     }
 
@@ -712,8 +736,9 @@ internal object CameraCapabilityProber {
 
     private fun computeValidEquiv35mm(desc: ProbedCameraDescriptor): Float? {
         val focal = desc.focalLengthsMm.firstOrNull() ?: return null
-        val aperture = desc.apertures.firstOrNull() ?: return null
-        if (focal <= 0.1f || aperture <= 0.1f) return null
+        if (focal <= 0.1f) return null
+        // Allow missing LENS_INFO_AVAILABLE_APERTURES (empty list), but still reject explicit 0f auxiliary sensors.
+        if (desc.apertures.isNotEmpty() && desc.apertures.first() <= 0.1f) return null
         val sw = desc.sensorPhysicalWidthMm ?: return null
         val sh = desc.sensorPhysicalHeightMm ?: return null
         if (sw <= 0.1f || sh <= 0.1f) return null
@@ -736,7 +761,11 @@ internal object CameraCapabilityProber {
         isFront: Boolean = false,
     ): CandidateLens? {
         val focal = desc.focalLengthsMm.firstOrNull() ?: return null
-        val aperture = desc.apertures.firstOrNull() ?: return null
+        val aperture = when {
+            desc.apertures.isEmpty() -> 0f
+            desc.apertures.first() > 0.1f -> desc.apertures.first()
+            else -> return null
+        }
         val equiv35 = computeValidEquiv35mm(desc) ?: return null
 
         val rawSize = if (desc.hasRawCapability) selectPreferredRawSize(desc.rawOutputSizes) else null
@@ -764,8 +793,11 @@ internal object CameraCapabilityProber {
         } else null
 
         val minZoom = desc.zoomRatioMin.takeIf { it.isFinite() && it > 0f } ?: 1f
-        val maxZoom = desc.zoomRatioMax.takeIf { it.isFinite() && it >= minZoom }
-            ?: desc.maxDigitalZoom.coerceAtLeast(1f)
+        val maxZoom = max(
+            minZoom,
+            desc.zoomRatioMax.takeIf { it.isFinite() && it >= minZoom }
+                ?: desc.maxDigitalZoom.coerceAtLeast(1f),
+        )
 
         return CandidateLens(
             cameraId = desc.cameraId,
@@ -791,6 +823,69 @@ internal object CameraCapabilityProber {
             isoRange = isoRange,
             exposureTimeRangeNs = expRange,
             supportsLensShadingMapOn = desc.supportsLensShadingMapOn,
+            availableAfModes = desc.availableAfModes,
+            availableAeModes = desc.availableAeModes,
+            availableAwbModes = desc.availableAwbModes,
+            maxAfRegions = desc.maxAfRegions.coerceAtLeast(0),
+            maxAeRegions = desc.maxAeRegions.coerceAtLeast(0),
+            flashAvailable = desc.flashAvailable,
+            zoomRatioMin = minZoom,
+            zoomRatioMax = maxZoom,
+            maxDigitalZoom = desc.maxDigitalZoom.coerceAtLeast(1f),
+        )
+    }
+
+    private fun buildFallbackCandidate(
+        desc: ProbedCameraDescriptor,
+        isFront: Boolean,
+    ): CandidateLens? {
+        val jpegSize = selectPreferredJpegSize(desc.jpegOutputSizes) ?: return null
+        val focal = desc.focalLengthsMm.firstOrNull { it.isFinite() && it > 0.1f }
+            ?: if (isFront) 3.5f else 4.5f
+        val aperture = desc.apertures.firstOrNull { it.isFinite() && it > 0.1f } ?: 0f
+        val defaultEquiv = if (isFront) 24f else 26f
+        val equiv35 = computeValidEquiv35mm(desc) ?: defaultEquiv
+        val previewSize = selectOptimalPreviewSize(desc.previewOutputSizes, jpegSize)
+        val activeArray = desc.activeArraySize?.takeIf { it.width > 0 && it.height > 0 }
+            ?: SensorRect(0, 0, jpegSize.width, jpegSize.height)
+        val isoRange = if (desc.isoMin != null && desc.isoMax != null && desc.isoMax >= desc.isoMin && desc.isoMin > 0) {
+            desc.isoMin..desc.isoMax
+        } else null
+        val expRange = if (desc.exposureTimeMinNs != null && desc.exposureTimeMaxNs != null &&
+            desc.exposureTimeMaxNs >= desc.exposureTimeMinNs && desc.exposureTimeMinNs > 0L
+        ) {
+            desc.exposureTimeMinNs..desc.exposureTimeMaxNs
+        } else null
+        val minZoom = desc.zoomRatioMin.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val maxZoom = max(
+            minZoom,
+            desc.zoomRatioMax.takeIf { it.isFinite() && it >= minZoom }
+                ?: desc.maxDigitalZoom.coerceAtLeast(1f),
+        )
+        return CandidateLens(
+            cameraId = desc.cameraId,
+            parentLogicalId = null,
+            openStrategy = LensOpenStrategy.DIRECT_PHYSICAL,
+            logicalZoomRatio = 1f,
+            isPhysicalSubCamera = false,
+            isLogicalWrapper = desc.isLogicalMultiCamera,
+            isFront = isFront,
+            focalLengthMm = focal,
+            equiv35mmMm = equiv35,
+            aperture = aperture,
+            isRaw = false,
+            captureSize = jpegSize,
+            rawCaptureSize = null,
+            jpegCaptureSize = jpegSize,
+            previewSize = previewSize,
+            sensorOrientation = desc.sensorOrientation,
+            activeArraySize = activeArray,
+            aeCompensationMin = desc.aeCompensationMin,
+            aeCompensationMax = desc.aeCompensationMax.coerceAtLeast(desc.aeCompensationMin),
+            aeCompensationStep = desc.aeCompensationStep.coerceAtLeast(0f),
+            isoRange = isoRange,
+            exposureTimeRangeNs = expRange,
+            supportsLensShadingMapOn = false,
             availableAfModes = desc.availableAfModes,
             availableAeModes = desc.availableAeModes,
             availableAwbModes = desc.availableAwbModes,
@@ -832,7 +927,7 @@ internal object CameraCapabilityProber {
         val candRank = strategyPriority(candidate)
         val curRank = strategyPriority(current)
         if (candRank != curRank) return candRank > curRank
-        if (abs(candidate.aperture - current.aperture) > 0.05f) {
+        if (candidate.aperture > 0.1f && current.aperture > 0.1f && abs(candidate.aperture - current.aperture) > 0.05f) {
             return candidate.aperture < current.aperture
         }
         return candidate.captureSize.pixels > current.captureSize.pixels
@@ -850,12 +945,16 @@ internal object CameraCapabilityProber {
         targetEquiv35mm: Float,
         sdkInt: Int,
     ): CandidateLens? {
-        val minAllowed = if (sdkInt >= Build.VERSION_CODES.R) logicalBase.zoomRatioMin else 1f
-        val maxAllowed = if (sdkInt >= Build.VERSION_CODES.R) {
-            logicalBase.zoomRatioMax
-        } else {
-            logicalBase.maxDigitalZoom.coerceAtLeast(1f)
-        }
+        val minAllowed = (if (sdkInt >= Build.VERSION_CODES.R) logicalBase.zoomRatioMin else 1f)
+            .takeIf { it.isFinite() && it > 0f } ?: 1f
+        val maxAllowed = max(
+            minAllowed,
+            if (sdkInt >= Build.VERSION_CODES.R) {
+                logicalBase.zoomRatioMax.takeIf { it.isFinite() } ?: minAllowed
+            } else {
+                logicalBase.maxDigitalZoom.coerceAtLeast(1f)
+            },
+        )
         val rawRatio = targetEquiv35mm / logicalBase.equiv35mmMm.coerceAtLeast(1f)
         val clampedRatio = rawRatio.coerceIn(minAllowed, maxAllowed)
         // If clamped zoom cannot meaningfully reach the requested focal length (>25% off), skip.
@@ -875,12 +974,16 @@ internal object CameraCapabilityProber {
         logicalBase: CandidateLens,
         sdkInt: Int,
     ): List<CandidateLens> {
-        val minZoom = if (sdkInt >= Build.VERSION_CODES.R) logicalBase.zoomRatioMin else 1f
-        val maxZoom = if (sdkInt >= Build.VERSION_CODES.R) {
-            logicalBase.zoomRatioMax
-        } else {
-            logicalBase.maxDigitalZoom.coerceAtLeast(1f)
-        }
+        val minZoom = (if (sdkInt >= Build.VERSION_CODES.R) logicalBase.zoomRatioMin else 1f)
+            .takeIf { it.isFinite() && it > 0f } ?: 1f
+        val maxZoom = max(
+            minZoom,
+            if (sdkInt >= Build.VERSION_CODES.R) {
+                logicalBase.zoomRatioMax.takeIf { it.isFinite() } ?: minZoom
+            } else {
+                logicalBase.maxDigitalZoom.coerceAtLeast(1f)
+            },
+        )
         val ratios = mutableListOf<Float>()
         if (minZoom <= 0.80f) {
             ratios.add(minZoom)
@@ -897,6 +1000,16 @@ internal object CameraCapabilityProber {
                 equiv35mmMm = logicalBase.equiv35mmMm * ratio,
             )
         }
+    }
+
+    internal fun hasRequiredDngCharacteristics(c: CameraCharacteristics): Boolean {
+        val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: return false
+        if (CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW !in caps) return false
+        return c.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) != null &&
+            c.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) != null &&
+            c.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN) != null &&
+            c.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1) != null &&
+            c.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1) != null
     }
 
     private fun readDescriptors(cm: CameraManager): List<ProbedCameraDescriptor> {
@@ -924,7 +1037,7 @@ internal object CameraCapabilityProber {
             val apertures = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.toList().orEmpty()
             val physSize = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
             val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-            val hasRawCap = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps
+            val hasRawCap = hasRequiredDngCharacteristics(c)
             val rawSizes = map?.getOutputSizes(ImageFormat.RAW_SENSOR)
                 ?.map { PixelSize(it.width, it.height) }
                 .orEmpty()

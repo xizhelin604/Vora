@@ -218,6 +218,20 @@ internal fun CameraScreen(
         }
     }
 
+    val permissionLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(permissionLifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        permissionLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { permissionLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     if (!hasPermission) {
         CameraPermissionGate(
             onBack = onBack,
@@ -2303,43 +2317,47 @@ internal fun CameraScreen(
                         includeExposureOffset = includeEv,
                         cameraEvOffset = evOffset,
                     )
-                    val saveRes = customPresetRepo.saveOrOverwrite(
-                        rawName = trimmedName,
-                        baseFilmId = activeEditorDraft.baseFilmId,
-                        look = lookParams,
-                        allowOverwrite = allowNameOverwrite,
-                        customAccentColorArgb = accentArgb,
-                        overwritePresetId = overwriteId,
-                    )
-                    if (saveRes is CustomPresetSaveResult.Saved) {
-                        val savedPreset = saveRes.preset
-                        val canReuseCoordinatorLut = includeWb && !includeEv
-                        val draftSnapshot = activeEditorDraft
-                        VoraHaptics.performAdjustActivated(appContext, currentView)
-                        scope.launch {
-                            val bakedLut = if (canReuseCoordinatorLut) {
-                                liveBakeCoordinator.getOrBakeForSave(draftSnapshot)
-                            } else {
-                                CustomPresetLutCache.bakeViewfinderLutForLook(
-                                    context = appContext,
-                                    baseFilmId = savedPreset.baseFilmId,
-                                    look = savedPreset.look,
-                                )
+                    val draftSnapshot = activeEditorDraft
+                    scope.launch {
+                        val saveOutcome = customPresetRepo.saveOrOverwriteIo(
+                            rawName = trimmedName,
+                            baseFilmId = draftSnapshot.baseFilmId,
+                            look = lookParams,
+                            allowOverwrite = allowNameOverwrite,
+                            customAccentColorArgb = accentArgb,
+                            overwritePresetId = overwriteId,
+                        )
+                        saveOutcome.onFailure { err ->
+                            presetActionNotice = "保存预设失败：${err.message ?: "存储异常"}"
+                        }.onSuccess { saveRes ->
+                            if (saveRes is CustomPresetSaveResult.Saved) {
+                                val savedPreset = saveRes.preset
+                                val canReuseCoordinatorLut = includeWb && !includeEv
+                                VoraHaptics.performAdjustActivated(appContext, currentView)
+                                val bakedLut = if (canReuseCoordinatorLut) {
+                                    liveBakeCoordinator.getOrBakeForSave(draftSnapshot)
+                                } else {
+                                    CustomPresetLutCache.bakeViewfinderLutForLook(
+                                        context = appContext,
+                                        baseFilmId = savedPreset.baseFilmId,
+                                        look = savedPreset.look,
+                                    )
+                                }
+                                if (bakedLut != null) {
+                                    CustomPresetLutCache.seedBakedLut(appContext, savedPreset, bakedLut)
+                                    lut = bakedLut
+                                }
+                                val nextSel = CustomPresetRules.toFilmSelection(savedPreset)
+                                selectedLook = nextSel
+                                appliedLook = nextSel
+                                lutEnabled = true
+                                presetActionNotice = if (saveRes.overwritten) {
+                                    "已更新预设「${savedPreset.name}」"
+                                } else {
+                                    "已保存预设「${savedPreset.name}」"
+                                }
+                                closeLiveRecipeEditor()
                             }
-                            if (bakedLut != null) {
-                                CustomPresetLutCache.seedBakedLut(appContext, savedPreset, bakedLut)
-                                lut = bakedLut
-                            }
-                            val nextSel = CustomPresetRules.toFilmSelection(savedPreset)
-                            selectedLook = nextSel
-                            appliedLook = nextSel
-                            lutEnabled = true
-                            presetActionNotice = if (saveRes.overwritten) {
-                                "已更新预设「${savedPreset.name}」"
-                            } else {
-                                "已保存预设「${savedPreset.name}」"
-                            }
-                            closeLiveRecipeEditor()
                         }
                     }
                 },
@@ -2450,24 +2468,38 @@ internal fun CameraScreen(
                     openLiveRecipeEditor(LiveRecipeDraft.fromCustomPreset(presetToEdit))
                 },
                 onRename = { id, newName ->
-                    val res = customPresetRepo.rename(id, newName)
-                    if (res is CustomPresetRenameResult.Renamed) {
-                        VoraHaptics.performAdjustActivated(appContext, currentView)
-                        presetActionNotice = "已重命名为「${res.preset.name}」"
-                        managingCustomPreset = null
+                    scope.launch {
+                        customPresetRepo.renameIo(id, newName)
+                            .onFailure { err ->
+                                presetActionNotice = "重命名预设失败：${err.message ?: "存储异常"}"
+                            }
+                            .onSuccess { res ->
+                                if (res is CustomPresetRenameResult.Renamed) {
+                                    VoraHaptics.performAdjustActivated(appContext, currentView)
+                                    presetActionNotice = "已重命名为「${res.preset.name}」"
+                                    managingCustomPreset = null
+                                }
+                            }
                     }
                 },
                 onDelete = { toDelete ->
-                    customPresetRepo.delete(toDelete.id)
-                    if (selectedLook.customPresetId == toDelete.id) {
-                        selectedLook = resolveCameraSelectionAfterPresetChange(
-                            selectedLook,
-                            customPresetRepo.presets.value,
-                        )
+                    scope.launch {
+                        customPresetRepo.deleteIo(toDelete.id)
+                            .onFailure { err ->
+                                presetActionNotice = "删除预设失败：${err.message ?: "存储异常"}"
+                            }
+                            .onSuccess {
+                                if (selectedLook.customPresetId == toDelete.id) {
+                                    selectedLook = resolveCameraSelectionAfterPresetChange(
+                                        selectedLook,
+                                        customPresetRepo.presets.value,
+                                    )
+                                }
+                                VoraHaptics.performAdjustActivated(appContext, currentView)
+                                presetActionNotice = "已删除预设「${toDelete.name}」"
+                                managingCustomPreset = null
+                            }
                     }
-                    VoraHaptics.performAdjustActivated(appContext, currentView)
-                    presetActionNotice = "已删除预设「${toDelete.name}」"
-                    managingCustomPreset = null
                 },
                 onDismiss = { managingCustomPreset = null },
             )
@@ -2770,7 +2802,11 @@ internal fun CameraBottomControlBar(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = "${effectiveLens.focalLabel} · f/${String.format(Locale.US, "%.1f", effectiveLens.aperture)}",
+                                text = if (effectiveLens.aperture > 0.1f) {
+                                    "${effectiveLens.focalLabel} · f/${String.format(Locale.US, "%.1f", effectiveLens.aperture)}"
+                                } else {
+                                    effectiveLens.focalLabel
+                                },
                                 color = SpektraBrand.onCanvas.copy(alpha = 0.88f),
                                 fontSize = 12.sp,
                                 maxLines = 1,

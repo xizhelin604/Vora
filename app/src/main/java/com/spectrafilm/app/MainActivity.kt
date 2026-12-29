@@ -103,9 +103,9 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.Composer.setDiagnosticStackTraceEnabled(true)
         }
         super.onCreate(savedInstanceState)
-        // A recreated Activity still holds a multi-photo share; importing it again is a no-op
-        // (an album never lists a photo twice), but there is no reason to start it.
-        if (savedInstanceState == null || intent?.action != Intent.ACTION_SEND_MULTIPLE) deliver(intent)
+        // Only on a fresh launch: a recreated Activity still holds its original VIEW/SEND
+        // intent and must not replay it after configuration change or process death.
+        if (savedInstanceState == null) deliver(intent)
         // Only on a fresh launch: a recreated Activity still holds the shortcut intent, and
         // reopening the picker or the Library on every rotation would be wrong.
         if (savedInstanceState == null) host.launcherShortcut.value = LauncherShortcut.fromAction(intent?.action)

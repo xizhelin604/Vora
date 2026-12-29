@@ -25,6 +25,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.nio.charset.CharacterCodingException
 
 /** One frame in an album: enough to draw and open it without listing its folder again. */
 internal data class AlbumItem(
@@ -263,9 +264,15 @@ internal class AlbumSync(val lock: Mutex = Mutex()) {
 internal class FileAlbumStore(private val file: File) : AlbumStore {
     override fun load(): List<Album> = AtomicJsonStore.withPathLock(file) {
         if (!file.isFile) return@withPathLock emptyList()
-        val text = AtomicJsonStore.readUtf8(file, AlbumCodec.MAX_BYTES)
         try {
+            val text = AtomicJsonStore.readUtf8(file, AlbumCodec.MAX_BYTES)
             AlbumCodec.decode(text)
+        } catch (failure: DocumentLimitException) {
+            AtomicJsonStore.quarantine(file)
+            emptyList()
+        } catch (failure: CharacterCodingException) {
+            AtomicJsonStore.quarantine(file)
+            emptyList()
         } catch (failure: IOException) {
             throw failure
         } catch (failure: Exception) {

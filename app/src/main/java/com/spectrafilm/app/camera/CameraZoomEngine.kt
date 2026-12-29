@@ -58,12 +58,14 @@ internal data class ZoomLensDescriptor(
     }
 
     fun hwMaxZoom(sdkInt: Int = Build.VERSION.SDK_INT): Float {
+        val minZoom = hwMinZoom(sdkInt)
         val raw = if (sdkInt >= Build.VERSION_CODES.R) {
             max(zoomRatioMax, maxDigitalZoom)
         } else {
             maxDigitalZoom
         }
-        return raw.takeIf { it.isFinite() && it >= 1f } ?: 1f
+        val valid = raw.takeIf { it.isFinite() && it >= 1f } ?: 1f
+        return max(minZoom, valid)
     }
 
     companion object {
@@ -294,7 +296,8 @@ internal object CameraZoomEngine {
                 val ref = plan.lenses[safeCur]
                 val hwMin = ref.hwMinZoom(sdkInt)
                 val maxAllowedRatio = (plan.maxEquiv35mm / plan.logicalBaseEquiv35mm).coerceAtLeast(hwMin)
-                val hwZoom = (safeTarget / plan.logicalBaseEquiv35mm).coerceIn(hwMin, min(ref.hwMaxZoom(sdkInt), maxAllowedRatio))
+                val hwMax = max(hwMin, min(ref.hwMaxZoom(sdkInt), maxAllowedRatio))
+                val hwZoom = (safeTarget / plan.logicalBaseEquiv35mm).coerceIn(hwMin, hwMax)
                 val achievedEquiv = plan.logicalBaseEquiv35mm * hwZoom
                 // Highlight the nearest logical preset pill for UI feedback; never triggers camera reopen.
                 val nearestIdx = plan.lenses.indices.minByOrNull { idx ->
@@ -312,7 +315,7 @@ internal object CameraZoomEngine {
 
             MultiCamZoomArchitecture.SINGLE_LENS_DIGITAL -> {
                 val sole = plan.lenses[0]
-                val maxZoom = min(sole.hwMaxZoom(sdkInt), MAX_TOP_DIGITAL_ZOOM)
+                val maxZoom = max(1f, min(sole.hwMaxZoom(sdkInt), MAX_TOP_DIGITAL_ZOOM))
                 val ratio = (safeTarget / sole.equiv35mmMm.coerceAtLeast(1f)).coerceIn(1f, maxZoom)
                 val achievedEquiv = sole.equiv35mmMm * ratio
                 ZoomMappingResult(
@@ -335,7 +338,7 @@ internal object CameraZoomEngine {
                 val lens = plan.lenses[targetIdx]
                 val isTopLens = targetIdx == plan.lenses.lastIndex
                 val qualityCap = if (isTopLens) MAX_TOP_DIGITAL_ZOOM else MAX_BRIDGE_DIGITAL_ZOOM
-                val maxZoom = min(lens.hwMaxZoom(sdkInt), qualityCap)
+                val maxZoom = max(1f, min(lens.hwMaxZoom(sdkInt), qualityCap))
                 val ratio = (safeTarget / lens.equiv35mmMm.coerceAtLeast(1f)).coerceIn(1f, maxZoom)
                 val achievedEquiv = lens.equiv35mmMm * ratio
                 ZoomMappingResult(

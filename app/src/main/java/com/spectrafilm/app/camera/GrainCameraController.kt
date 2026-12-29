@@ -128,6 +128,7 @@ internal class GrainCameraController(
     @Volatile private var foregroundActive: Boolean = true
 
     private var activeHandle: AndroidCameraHandle? = null
+    private var inFlightHandle: AndroidCameraHandle? = null
     private var activeLens: CameraLensInfo? = null
     private var activeCharacteristics: CameraCharacteristics? = null
     private var activeOpenId: String? = null
@@ -456,6 +457,9 @@ internal class GrainCameraController(
             cameraId = openId,
             sessionGeneration = gen,
         )
+        synchronized(stateLock) {
+            inFlightHandle = handle
+        }
         registerHandle(handle)
 
         val format = if (lens.isRaw) ImageFormat.RAW_SENSOR else ImageFormat.JPEG
@@ -496,13 +500,16 @@ internal class GrainCameraController(
                     override fun onDisconnected(camera: CameraDevice) {
                         Diag.w("VoraCamera onDisconnected camera=$openId gen=$gen")
                         handle.device = camera
-                        handle.abandoned.set(true)
+                        val wasSessionReady = synchronized(stateLock) {
+                            handle.abandoned.set(true)
+                            handle.sessionReady.get()
+                        }
                         handle.closeDeviceSafe()
                         val err = CameraHardwareErrorException(openId, CameraRetryPolicy.ERROR_CAMERA_IN_USE)
                         when {
                             !openDeferred.isCompleted -> openDeferred.completeExceptionally(err)
                             !sessionDeferred.isCompleted -> sessionDeferred.completeExceptionally(err)
-                            handle.sessionReady.get() -> onActiveDeviceRuntimeError(
+                            wasSessionReady -> onActiveDeviceRuntimeError(
                                 failedHandle = handle,
                                 errorCode = CameraRetryPolicy.ERROR_CAMERA_IN_USE,
                                 reason = "Camera $openId disconnected",
@@ -513,13 +520,16 @@ internal class GrainCameraController(
                     override fun onError(camera: CameraDevice, error: Int) {
                         Diag.w("VoraCamera onError camera=$openId error=$error gen=$gen")
                         handle.device = camera
-                        handle.abandoned.set(true)
+                        val wasSessionReady = synchronized(stateLock) {
+                            handle.abandoned.set(true)
+                            handle.sessionReady.get()
+                        }
                         handle.closeDeviceSafe()
                         val err = CameraHardwareErrorException(openId, error)
                         when {
                             !openDeferred.isCompleted -> openDeferred.completeExceptionally(err)
                             !sessionDeferred.isCompleted -> sessionDeferred.completeExceptionally(err)
-                            handle.sessionReady.get() -> onActiveDeviceRuntimeError(
+                            wasSessionReady -> onActiveDeviceRuntimeError(
                                 failedHandle = handle,
                                 errorCode = error,
                                 reason = "Camera $openId error=$error",
@@ -617,6 +627,7 @@ internal class GrainCameraController(
         handle.session = session
 
         synchronized(stateLock) {
+            if (inFlightHandle === handle) inFlightHandle = null
             activeHandle = handle
             activeLens = lens
             activeCharacteristics = chars
@@ -642,7 +653,17 @@ internal class GrainCameraController(
         if (!previewStarted) {
             throw CameraHardwareErrorException(openId, CameraRetryPolicy.ERROR_CAMERA_DEVICE)
         }
-        handle.sessionReady.set(true)
+        val markedReady = synchronized(stateLock) {
+            if (handle.abandoned.get() || released.get() || !foregroundActive || activeHandle !== handle) {
+                false
+            } else {
+                handle.sessionReady.set(true)
+                true
+            }
+        }
+        if (!markedReady) {
+            throw CameraHardwareErrorException(openId, CameraRetryPolicy.ERROR_CAMERA_DEVICE)
+        }
 
         return handle
     }
@@ -1242,11 +1263,27 @@ internal class GrainCameraController(
                     image.use { img ->
                         acquiredImage = null
                         if (lens.isRaw) {
-                            DngCreator(resolvedDng.characteristics, resolvedDng.captureResult).use { dng ->
-                                dng.setOrientation(exifOrientation)
-                                FileOutputStream(tmpFile).use { fos ->
-                                    dng.writeImage(fos, img)
-                                    fos.flush()
+                            fun writeDng(chars: CameraCharacteristics, res: CaptureResult) {
+                                DngCreator(chars, res).use { dng ->
+                                    dng.setOrientation(exifOrientation)
+                                    FileOutputStream(tmpFile).use { fos ->
+                                        dng.writeImage(fos, img)
+                                        fos.flush()
+                                    }
+                                }
+                            }
+                            try {
+                                writeDng(resolvedDng.characteristics, resolvedDng.captureResult)
+                            } catch (e: IllegalArgumentException) {
+                                if (resolvedDng.characteristics !== snap.fallbackChars || resolvedDng.captureResult !== result) {
+                                    Diag.w(
+                                        "VoraCamera DngCreator rejected resolved chars (${resolvedDng.cameraId}), " +
+                                            "retrying with fallbackChars: ${e.message}",
+                                    )
+                                    runCatching { img.planes.forEach { it.buffer.rewind() } }
+                                    writeDng(snap.fallbackChars, result)
+                                } else {
+                                    throw e
                                 }
                             }
                         } else {
@@ -1366,7 +1403,7 @@ internal class GrainCameraController(
         requestEpoch.incrementAndGet()
         cancelRecoveryJob()
         failPendingCapture(CancellationException("Camera released"))
-        val handleBeforeClose = synchronized(stateLock) { activeHandle }
+        val handleBeforeClose = synchronized(stateLock) { activeHandle ?: inFlightHandle }
         clearLocalSessionRefs(nextState = CameraLifecycleState.RELEASED)
         coordinator.closeImmediatelySync(ownerId)
         controllerScope.cancel()
@@ -1436,6 +1473,7 @@ internal class GrainCameraController(
     private fun clearLocalSessionRefs(nextState: CameraLifecycleState) {
         synchronized(stateLock) {
             activeHandle = null
+            inFlightHandle = null
             captureSession = null
             cameraDevice = null
             imageReader = null
@@ -1621,10 +1659,12 @@ internal class GrainCameraController(
     ): ResolvedDngSource {
         // 1. Physical sub-camera bound via parent logical camera.
         if (boundPhysicalId != null) {
-            val physChars = runCatching { cameraManager.getCameraCharacteristics(boundPhysicalId) }
-                .getOrNull() ?: fallbackChars
-            val physResult = physicalResultFor(result, boundPhysicalId) ?: result
-            return ResolvedDngSource(boundPhysicalId, physChars, physResult)
+            val physChars = runCatching { cameraManager.getCameraCharacteristics(boundPhysicalId) }.getOrNull()
+            if (physChars != null && (!lens.isRaw || CameraCapabilityProber.hasRequiredDngCharacteristics(physChars))) {
+                val physResult = physicalResultFor(result, boundPhysicalId) ?: result
+                return ResolvedDngSource(boundPhysicalId, physChars, physResult)
+            }
+            return ResolvedDngSource(boundPhysicalId, fallbackChars, result)
         }
 
         // 2. Logical zoom session: inspect active physical sensor reported in CaptureResult (API 29+).
@@ -1634,7 +1674,13 @@ internal class GrainCameraController(
             }.getOrNull()
             if (!activePhysId.isNullOrBlank()) {
                 val physChars = runCatching { cameraManager.getCameraCharacteristics(activePhysId) }.getOrNull()
-                if (physChars != null && (!lens.isRaw || isRawDimensionCompatible(physChars, imageWidth, imageHeight))) {
+                if (
+                    physChars != null &&
+                    (!lens.isRaw || (
+                        isRawDimensionCompatible(physChars, imageWidth, imageHeight) &&
+                            CameraCapabilityProber.hasRequiredDngCharacteristics(physChars)
+                        ))
+                ) {
                     val physResult = physicalResultFor(result, activePhysId) ?: result
                     return ResolvedDngSource(activePhysId, physChars, physResult)
                 }
@@ -1644,7 +1690,9 @@ internal class GrainCameraController(
         // 3. Direct physical or standalone open: reload exact characteristics for the opened camera ID.
         val directId = openId ?: lens.cameraId
         val directChars = runCatching { cameraManager.getCameraCharacteristics(directId) }
-            .getOrNull() ?: fallbackChars
+            .getOrNull()
+            ?.takeIf { !lens.isRaw || CameraCapabilityProber.hasRequiredDngCharacteristics(it) }
+            ?: fallbackChars
         return ResolvedDngSource(directId, directChars, result)
     }
 
@@ -1752,6 +1800,9 @@ internal class GrainCameraController(
         lens: CameraLensInfo,
         displayDegrees: Int = 0,
     ): Rect {
+        if (lens.activeArraySize.width() < 4 || lens.activeArraySize.height() < 4) {
+            return Rect(lens.activeArraySize)
+        }
         val activeRect = SensorRect(
             lens.activeArraySize.left,
             lens.activeArraySize.top,
@@ -1783,6 +1834,10 @@ internal class GrainCameraController(
                 }
             }
             CameraZoomControl.None -> lens.activeArraySize
+        }
+
+        if (regionBounds.width() < 4 || regionBounds.height() < 4) {
+            return Rect(regionBounds)
         }
 
         val cx = nx.coerceIn(0.05f, 0.95f)

@@ -122,6 +122,15 @@ internal fun EditorIncomingImageEffects(
     LaunchedEffect(pendingShortcut) {
         if (pendingShortcut != LauncherShortcut.OPEN_PHOTO) return@LaunchedEffect
         launcherShortcut.value = null
-        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        runCatching {
+            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }.onFailure { err ->
+            if (err is android.content.ActivityNotFoundException) {
+                Diag.w("Shortcut photo picker unavailable: ${err.message}")
+                setStatus("当前系统未安装可用的相册选择器")
+            } else {
+                throw err
+            }
+        }
     }
 }

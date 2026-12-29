@@ -14,9 +14,14 @@
 package com.spectrafilm.app
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -38,19 +43,97 @@ internal sealed interface CustomPresetRenameResult {
 internal class CustomPresetRepository(
     private val storeFile: File,
     private val lutCacheDir: File,
+    loadScope: CoroutineScope? = null,
+    private val ioDispatcher: CoroutineDispatcher = ProcessDispatchers.io,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    constructor(context: Context) : this(
+    constructor(
+        context: Context,
+        loadScope: CoroutineScope? = null,
+        ioDispatcher: CoroutineDispatcher = ProcessDispatchers.io,
+    ) : this(
         storeFile = File(File(context.applicationContext.filesDir, STORE_DIR), STORE_FILE),
         lutCacheDir = File(context.applicationContext.filesDir, CustomPresetLutCache.CACHE_DIR),
+        loadScope = loadScope,
+        ioDispatcher = ioDispatcher,
     )
 
     private val lock = Any()
+    @Volatile private var loaded = false
     private val _presets = MutableStateFlow<List<CustomPreset>>(emptyList())
     val presets: StateFlow<List<CustomPreset>> = _presets.asStateFlow()
 
     init {
+        if (loadScope != null) {
+            loadScope.launch(ioDispatcher) {
+                ensureLoaded()
+            }
+        } else {
+            ensureLoaded()
+        }
+    }
+
+    fun ensureLoaded() {
+        if (loaded) return
+        synchronized(lock) {
+            ensureLoadedLocked()
+        }
+    }
+
+    private fun ensureLoadedLocked() {
+        if (loaded) return
         _presets.value = loadFromDisk()
+        loaded = true
+    }
+
+    suspend fun saveOrOverwriteIo(
+        rawName: String,
+        baseFilmId: String,
+        look: CustomPresetLookParams,
+        allowOverwrite: Boolean = false,
+        customAccentColorArgb: Long? = null,
+        overwritePresetId: String? = null,
+    ): Result<CustomPresetSaveResult> = withContext(ioDispatcher) {
+        try {
+            Result.success(
+                saveOrOverwrite(
+                    rawName = rawName,
+                    baseFilmId = baseFilmId,
+                    look = look,
+                    allowOverwrite = allowOverwrite,
+                    customAccentColorArgb = customAccentColorArgb,
+                    overwritePresetId = overwritePresetId,
+                ),
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { Diag.w("CustomPresetRepository save failed: ${t.message}") }
+            Result.failure(t)
+        }
+    }
+
+    suspend fun renameIo(id: String, rawNewName: String): Result<CustomPresetRenameResult> =
+        withContext(ioDispatcher) {
+            try {
+                Result.success(rename(id, rawNewName))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                runCatching { Diag.w("CustomPresetRepository rename failed: ${t.message}") }
+                Result.failure(t)
+            }
+        }
+
+    suspend fun deleteIo(id: String): Result<CustomPreset?> = withContext(ioDispatcher) {
+        try {
+            Result.success(delete(id))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { Diag.w("CustomPresetRepository delete failed: ${t.message}") }
+            Result.failure(t)
+        }
     }
 
     fun findById(id: String?): CustomPreset? {
@@ -77,6 +160,7 @@ internal class CustomPresetRepository(
         customAccentColorArgb: Long? = null,
         overwritePresetId: String? = null,
     ): CustomPresetSaveResult = synchronized(lock) {
+        ensureLoadedLocked()
         val validation = CustomPresetRules.validateName(rawName)
         if (validation !is CustomPresetNameValidation.Valid) {
             return@synchronized CustomPresetSaveResult.InvalidName(validation)
@@ -151,6 +235,7 @@ internal class CustomPresetRepository(
     }
 
     fun rename(id: String, rawNewName: String): CustomPresetRenameResult = synchronized(lock) {
+        ensureLoadedLocked()
         val validation = CustomPresetRules.validateName(rawNewName)
         if (validation !is CustomPresetNameValidation.Valid) {
             return@synchronized CustomPresetRenameResult.InvalidName(validation)
@@ -180,6 +265,7 @@ internal class CustomPresetRepository(
      * Built-in presets are never stored here and cannot be deleted.
      */
     fun delete(id: String): CustomPreset? = synchronized(lock) {
+        ensureLoadedLocked()
         val current = _presets.value
         val idx = current.indexOfFirst { it.id == id }
         if (idx < 0) return@synchronized null
@@ -195,6 +281,7 @@ internal class CustomPresetRepository(
     internal fun reloadFromDisk() {
         synchronized(lock) {
             _presets.value = loadFromDisk()
+            loaded = true
         }
     }
 

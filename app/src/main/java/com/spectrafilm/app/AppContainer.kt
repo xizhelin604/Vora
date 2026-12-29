@@ -21,6 +21,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.spectrafilm.engine.SpektraEngine
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -62,7 +63,11 @@ internal class AppContainer(context: Context) {
      * Process-lifetime scope for user-requested writes that must finish even after the screen
      * that started them is gone (a Library paste or sidecar save when its entry is popped).
      */
-    val processScope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
+    private val processExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Diag.e("AppContainer processScope uncaught exception", throwable)
+    }
+    val processScope: CoroutineScope =
+        CoroutineScope(SupervisorJob() + dispatchers.mainImmediate + processExceptionHandler)
 
     /** Serializes Library pastes and sidecar saves across every Library entry (see [LibraryViewModel]). */
     private val libraryWriteLock = Mutex()
@@ -83,7 +88,7 @@ internal class AppContainer(context: Context) {
     val presets: PresetRepository = FilePresetRepository(app)
 
     /** App-scoped user custom film presets with StateFlow sync across Editor & Camera. */
-    val customPresets: CustomPresetRepository = CustomPresetRepository(app)
+    val customPresets: CustomPresetRepository = CustomPresetRepository(app, processScope, dispatchers.io)
 
     /** Per-source recipes (#276). */
     val recipes: RecipeRepository = FileRecipeRepository(app)

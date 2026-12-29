@@ -13,12 +13,18 @@ package com.spectrafilm.app.camera
 import android.content.Context
 import com.spectrafilm.app.AtomicJsonStore
 import com.spectrafilm.app.Diag
+import com.spectrafilm.app.ProcessDispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal enum class DevelopStatus {
     DEVELOPING,
@@ -79,6 +85,9 @@ internal object CaptureFilmRoll {
 
     private val lock = Any()
     @Volatile private var loaded = false
+    private val persistScope = CoroutineScope(SupervisorJob() + ProcessDispatchers.io)
+    private val persistChannel = Channel<Context>(Channel.CONFLATED)
+    private val persistWorkerStarted = AtomicBoolean(false)
 
     private val _records = MutableStateFlow<List<CapturedPhotoRecord>>(emptyList())
     val records: StateFlow<List<CapturedPhotoRecord>> = _records.asStateFlow()
@@ -126,15 +135,13 @@ internal object CaptureFilmRoll {
 
     fun upsert(context: Context, record: CapturedPhotoRecord) {
         ensureLoaded(context)
-        val updated = synchronized(lock) {
+        synchronized(lock) {
             val cur = _records.value.toMutableList()
             val idx = cur.indexOfFirst { it.id == record.id }
             if (idx >= 0) cur[idx] = record else cur.add(0, record)
-            val next = cur.sortedByDescending { it.capturedAtMs }
-            _records.value = next
-            next
+            _records.value = cur.sortedByDescending { it.capturedAtMs }
         }
-        persist(context, updated)
+        schedulePersist(context)
     }
 
     fun updateById(
@@ -143,15 +150,13 @@ internal object CaptureFilmRoll {
         transform: (CapturedPhotoRecord) -> CapturedPhotoRecord,
     ) {
         ensureLoaded(context)
-        val updated = synchronized(lock) {
+        synchronized(lock) {
             val cur = _records.value
             val idx = cur.indexOfFirst { it.id == id }
             if (idx < 0) return
-            val next = cur.toMutableList().apply { this[idx] = transform(this[idx]) }
-            _records.value = next
-            next
+            _records.value = cur.toMutableList().apply { this[idx] = transform(this[idx]) }
         }
-        persist(context, updated)
+        schedulePersist(context)
     }
 
     /**
@@ -171,10 +176,10 @@ internal object CaptureFilmRoll {
     fun clearCachedPreviewPaths(context: Context) {
         val app = context.applicationContext
         ensureLoaded(app)
-        val updated = synchronized(lock) {
+        synchronized(lock) {
             val cur = _records.value
             if (cur.isEmpty()) return
-            val next = cur.map { rec ->
+            _records.value = cur.map { rec ->
                 if (rec.renderedFilePath != null || rec.thumbFilePath != null) {
                     rec.copy(
                         renderedFilePath = null,
@@ -185,10 +190,8 @@ internal object CaptureFilmRoll {
                     rec
                 }
             }
-            _records.value = next
-            next
         }
-        persist(app, updated)
+        schedulePersist(app)
     }
 
     /**
@@ -216,7 +219,7 @@ internal object CaptureFilmRoll {
             _records.value = kept
             kept
         }
-        persist(app, updated)
+        schedulePersist(app)
         val stillTrackedUris = updated.mapTo(HashSet()) { it.sourceUri }
         val rendersDir = File(app.filesDir, "captured_renders")
         val thumbsDir = File(app.filesDir, "captured_thumbs")
@@ -294,7 +297,20 @@ internal object CaptureFilmRoll {
     private fun storeFile(context: Context): File =
         File(context.applicationContext.filesDir, STORE_FILE)
 
-    private fun persist(context: Context, list: List<CapturedPhotoRecord>) {
+    private fun schedulePersist(context: Context) {
+        val app = context.applicationContext
+        if (persistWorkerStarted.compareAndSet(false, true)) {
+            persistScope.launch {
+                for (ctx in persistChannel) {
+                    val latest = synchronized(lock) { _records.value }
+                    persistNow(ctx, latest)
+                }
+            }
+        }
+        persistChannel.trySend(app)
+    }
+
+    private fun persistNow(context: Context, list: List<CapturedPhotoRecord>) {
         val file = storeFile(context)
         runCatching {
             AtomicJsonStore.withPathLock(file) {

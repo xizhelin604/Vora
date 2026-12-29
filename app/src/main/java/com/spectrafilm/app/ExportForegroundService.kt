@@ -197,7 +197,7 @@ class ExportForegroundService : Service() {
             buildNotification(runId, startedAt)
         } catch (t: Throwable) {
             Diag.w("export foreground notification could not be built: ${t.message}")
-            null
+            runCatching { buildFallbackNotification() }.getOrNull()
         }
         if (notification == null || !enterForeground(notification)) {
             // API 31+ can refuse a background start, and OEM policies vary. The export
@@ -279,6 +279,14 @@ class ExportForegroundService : Service() {
             }
         }
     }
+
+    private fun buildFallbackNotification(): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Vora")
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .build()
 
     private fun buildNotification(runId: Long, startedAtMillis: Long, fraction: Float = 0f): Notification {
         ensureChannel(this)

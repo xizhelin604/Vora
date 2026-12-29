@@ -405,7 +405,7 @@ internal object MonoFastPipeline {
      * When [localAdjustments] is empty, writes directly into the destination [Bitmap] without
      * allocating any 144 MB intermediate float32 buffer.
      */
-    fun renderToBitmap(
+    suspend fun renderToBitmap(
         engine: SpektraEngine,
         src: LinearImage,
         state: ParamsState,
@@ -501,7 +501,7 @@ internal object MonoFastPipeline {
         val tfMax = FastSpatialFilmFx.TF_LUT_MAX
         val tfMaxF = tfMax.toFloat()
 
-        FastSpatialFilmFx.parallelRows(height = height, pixelCount = width * height) { startRow, endRow ->
+        FastSpatialFilmFx.parallelRowsSync(height = height, pixelCount = width * height) { startRow, endRow ->
             val sf = srcBuffer.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
             val rowBuf = FloatArray(width * 3)
             var y = startRow
@@ -605,7 +605,7 @@ internal object MonoFastPipeline {
         }
     }
 
-    private fun renderFusedDirectToBitmap(
+    private suspend fun renderFusedDirectToBitmap(
         src: LinearImage,
         lumaLut: FloatArray,
         domain: MonoInputDomain,
@@ -750,7 +750,7 @@ internal object MonoFastPipeline {
         }
     }
 
-    private fun renderFusedWithMasksToBitmap(
+    private suspend fun renderFusedWithMasksToBitmap(
         src: LinearImage,
         lumaLut: FloatArray,
         domain: MonoInputDomain,

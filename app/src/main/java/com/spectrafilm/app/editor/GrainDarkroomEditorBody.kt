@@ -163,6 +163,7 @@ internal fun GrainDarkroomEditorBody(
     val ctx = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val hazeState = rememberHazeState()
     val container = remember(ctx) { ctx.appContainer }
     val customPresets by container.customPresets.presets.collectAsStateWithLifecycle()
@@ -606,31 +607,35 @@ internal fun GrainDarkroomEditorBody(
                 existingPresets = customPresets,
                 onConfirmSave = { trimmedName, allowOverwrite ->
                     val look = CustomPresetLookParams.fromParamsState(state)
-                    when (
-                        val result = container.customPresets.saveOrOverwrite(
+                    scope.launch {
+                        container.customPresets.saveOrOverwriteIo(
                             rawName = trimmedName,
                             baseFilmId = baseId,
                             look = look,
                             allowOverwrite = allowOverwrite,
-                        )
-                    ) {
-                        is CustomPresetSaveResult.Saved -> {
-                            state.customPresetId = result.preset.id
-                            state.customPresetName = result.preset.name
-                            onParamsMutated()
-                            VoraHaptics.performAdjustActivated(ctx, view)
-                            val msg = if (result.overwritten) {
-                                "已覆盖更新预设「${result.preset.name}」"
-                            } else {
-                                "已保存预设「${result.preset.name}」"
-                            }
-                            onShowMessage(msg)
-                            saveCustomPresetOpen = false
-                            container.processScope.launch(container.dispatchers.default) {
-                                CustomPresetLutCache.getOrBakeViewfinderLut(ctx, result.preset)
+                        ).onFailure { err ->
+                            onShowMessage("保存预设失败：${err.message ?: "存储异常"}")
+                        }.onSuccess { result ->
+                            when (result) {
+                                is CustomPresetSaveResult.Saved -> {
+                                    state.customPresetId = result.preset.id
+                                    state.customPresetName = result.preset.name
+                                    onParamsMutated()
+                                    VoraHaptics.performAdjustActivated(ctx, view)
+                                    val msg = if (result.overwritten) {
+                                        "已覆盖更新预设「${result.preset.name}」"
+                                    } else {
+                                        "已保存预设「${result.preset.name}」"
+                                    }
+                                    onShowMessage(msg)
+                                    saveCustomPresetOpen = false
+                                    container.processScope.launch(container.dispatchers.default) {
+                                        CustomPresetLutCache.getOrBakeViewfinderLut(ctx, result.preset)
+                                    }
+                                }
+                                else -> Unit
                             }
                         }
-                        else -> Unit
                     }
                 },
                 onDismiss = { saveCustomPresetOpen = false },
@@ -642,22 +647,36 @@ internal fun GrainDarkroomEditorBody(
                 preset = target,
                 existingPresets = customPresets,
                 onRename = { id, newName ->
-                    val res = container.customPresets.rename(id, newName)
-                    if (res is CustomPresetRenameResult.Renamed) {
-                        if (state.customPresetId == id) {
-                            state.customPresetName = res.preset.name
-                            onParamsMutated()
-                        }
-                        VoraHaptics.performAdjustActivated(ctx, view)
-                        onShowMessage("已重命名为「${res.preset.name}」")
-                        managingCustomPreset = null
+                    scope.launch {
+                        container.customPresets.renameIo(id, newName)
+                            .onFailure { err ->
+                                onShowMessage("重命名预设失败：${err.message ?: "存储异常"}")
+                            }
+                            .onSuccess { res ->
+                                if (res is CustomPresetRenameResult.Renamed) {
+                                    if (state.customPresetId == id) {
+                                        state.customPresetName = res.preset.name
+                                        onParamsMutated()
+                                    }
+                                    VoraHaptics.performAdjustActivated(ctx, view)
+                                    onShowMessage("已重命名为「${res.preset.name}」")
+                                    managingCustomPreset = null
+                                }
+                            }
                     }
                 },
                 onDelete = { toDelete ->
-                    container.customPresets.delete(toDelete.id)
-                    VoraHaptics.performAdjustActivated(ctx, view)
-                    onShowMessage("已删除预设「${toDelete.name}」")
-                    managingCustomPreset = null
+                    scope.launch {
+                        container.customPresets.deleteIo(toDelete.id)
+                            .onFailure { err ->
+                                onShowMessage("删除预设失败：${err.message ?: "存储异常"}")
+                            }
+                            .onSuccess {
+                                VoraHaptics.performAdjustActivated(ctx, view)
+                                onShowMessage("已删除预设「${toDelete.name}」")
+                                managingCustomPreset = null
+                            }
+                    }
                 },
                 onDismiss = { managingCustomPreset = null },
             )

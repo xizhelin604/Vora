@@ -347,11 +347,9 @@ internal fun AppRoot(
     // always returns cleanly to it. Quick Capture cold launches seed [LightboxRoute, CameraRoute]
     // directly so the camera viewfinder appears immediately with zero Lightbox flash.
     val initialQuickCapture = remember { launcherShortcut.value == LauncherShortcut.QUICK_CAPTURE }
-    val backStack = if (initialQuickCapture) {
-        rememberNavBackStack(LightboxRoute, CameraRoute)
-    } else {
-        rememberNavBackStack(LightboxRoute)
-    }
+    val backStack = rememberNavBackStack(
+        *if (initialQuickCapture) arrayOf(LightboxRoute, CameraRoute) else arrayOf(LightboxRoute),
+    )
     val currentRoute = backStack.lastOrNull() ?: LightboxRoute
     val screen = currentRoute.screen
 

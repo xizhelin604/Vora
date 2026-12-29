@@ -32,6 +32,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.nio.charset.CharacterCodingException
 import java.util.UUID
 
 /** One saved look of a photo. [paramsJson] is a [Presets.toJsonString] payload. */
@@ -75,7 +76,7 @@ internal object PhotoVersionCodec {
 
     /** Throws on anything that is not a well-formed document for [expectedKey]. */
     fun decode(text: String, expectedKey: String): List<PhotoVersion> {
-        val root = JSONObject(text)
+        val root = AtomicJsonStore.parseObject(text)
         require(root.optString("schema") == SCHEMA) { "not a photo-versions document" }
         val version = root.optInt("version", -1)
         require(version == VERSION) { "unsupported photo-versions version $version" }
@@ -155,6 +156,20 @@ internal class FileVersionRepository(
         return AtomicJsonStore.withPathLock(target) {
             try {
                 VersionListResult.Loaded(readLocked(key, target))
+            } catch (failure: DocumentLimitException) {
+                val reason = failure.message ?: failure.javaClass.simpleName
+                runCatching { AtomicJsonStore.quarantine(target) }
+                    .fold(
+                        onSuccess = { VersionListResult.CorruptQuarantined(reason) },
+                        onFailure = { VersionListResult.Failed(reason) },
+                    )
+            } catch (failure: CharacterCodingException) {
+                val reason = failure.message ?: failure.javaClass.simpleName
+                runCatching { AtomicJsonStore.quarantine(target) }
+                    .fold(
+                        onSuccess = { VersionListResult.CorruptQuarantined(reason) },
+                        onFailure = { VersionListResult.Failed(reason) },
+                    )
             } catch (failure: IOException) {
                 VersionListResult.Failed(failure.message ?: "versions read failed")
             } catch (failure: Exception) {

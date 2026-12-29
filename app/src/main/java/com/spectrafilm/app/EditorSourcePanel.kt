@@ -73,6 +73,16 @@ internal fun EditorSourcePanel(
     fun retireSourceResources() = retireSourceResourcesFn()
     fun resetEditorCursorForSourceChange() = resetEditorCursorForSourceChangeFn()
     fun reconcileVisibleSourceAfterFailure(durable: SourceRestoreResult?) = reconcileVisibleSourceAfterFailureFn(durable)
+    fun launchPickerSafely(block: () -> Unit) {
+        runCatching(block).onFailure { err ->
+            if (err is android.content.ActivityNotFoundException) {
+                Diag.w("Editor picker unavailable: ${err.message}")
+                status = "当前系统未安装可用的文件或相册选择器"
+            } else {
+                throw err
+            }
+        }
+    }
     SourcePanel(
         sourceName = source.displayName,
         status = status,
@@ -81,22 +91,26 @@ internal fun EditorSourcePanel(
         hasRecipe = hasRecipe,
         needsAuthorization = source.authorizationRequired,
         onReauthorize = {
-            if (sourceState.value.kind == SourceKind.RAW) {
-                rawPicker.launch(arrayOf("*/*"))
-            } else {
-                photoPicker.launch(
-                    PickVisualMediaRequest(
-                        ActivityResultContracts.PickVisualMedia.ImageOnly,
-                    ),
-                )
+            launchPickerSafely {
+                if (sourceState.value.kind == SourceKind.RAW) {
+                    rawPicker.launch(arrayOf("*/*"))
+                } else {
+                    photoPicker.launch(
+                        PickVisualMediaRequest(
+                            ActivityResultContracts.PickVisualMedia.ImageOnly,
+                        ),
+                    )
+                }
             }
         },
         onPickPhoto = {
-            photoPicker.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-            )
+            launchPickerSafely {
+                photoPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            }
         },
-        onOpenRaw = { rawPicker.launch(arrayOf("*/*")) },
+        onOpenRaw = { launchPickerSafely { rawPicker.launch(arrayOf("*/*")) } },
         onUseDemo = {
             val selectionGeneration = sourceMutationGate.begin()
             // Commit an explicit demo tombstone before changing either the

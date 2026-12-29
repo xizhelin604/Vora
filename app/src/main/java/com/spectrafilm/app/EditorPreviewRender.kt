@@ -119,7 +119,10 @@ internal suspend fun CoroutineScope.runDraftPreviewPass(
                 }
             }
         }
-            .onFailure { Diag.w("render mode=draft failed: ${it.message}") }
+            .onFailure {
+                if (it is CancellationException) throw it
+                Diag.w("render mode=draft failed: ${it.message}")
+            }
         return
     }
     // Progressive ladder rung. The edge is a setting rather than a constant
@@ -237,6 +240,7 @@ internal suspend fun CoroutineScope.runDraftPreviewPass(
             throw cancelled
         }
     }.onFailure {
+        if (it is CancellationException) throw it
         SimResult.reportOutcome(renderId, AppRenderOutcome.FAILED)
         Diag.w("render mode=draft failed: ${it.message}")
     }
@@ -557,6 +561,7 @@ internal suspend fun CoroutineScope.runFinalPreviewPass(
             status = ctx.getString(R.string.editor_status_preview_ready)
             onSettledPreview?.invoke(after)
         }.onFailure {
+            if (it is CancellationException) throw it
             SimResult.reportOutcome(renderId, AppRenderOutcome.FAILED)
             Diag.w("render mode=preview failed after ${System.currentTimeMillis() - renderStart}ms: ${it.message}")
             if (sourceState.value.kind != SourceKind.DEMO && it.isSourceAuthorizationFailure()) {
@@ -706,6 +711,7 @@ internal suspend fun CoroutineScope.runGpuPreviewFeed(
             Diag.w("gpu lut parse failed -> CPU preview")
         }
     }.onFailure {
+        if (it is CancellationException) throw it
         SimResult.reportOutcome(lutRenderId, AppRenderOutcome.FAILED)
         Diag.w("gpu lut bake failed: ${it.message} -> CPU preview")
     }

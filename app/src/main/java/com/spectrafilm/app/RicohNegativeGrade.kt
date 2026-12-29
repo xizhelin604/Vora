@@ -653,7 +653,7 @@ internal object RicohNegativeGrade {
         val strideR = n * n * 3
         val strideG = n * 3
 
-        FastSpatialFilmFx.parallelRows(height = height, pixelCount = width * height) { startRow, endRow ->
+        FastSpatialFilmFx.parallelRowsSync(height = height, pixelCount = width * height) { startRow, endRow ->
             val fb = baseSlice.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
             val rowBuf = FloatArray(width * 3)
             var y = startRow
@@ -933,7 +933,7 @@ internal object RicohNegativeGrade {
         val tfMax = FastSpatialFilmFx.TF_LUT_MAX
         val tfMaxF = tfMax.toFloat()
 
-        FastSpatialFilmFx.parallelRows(height = height, pixelCount = width * height) { startRow, endRow ->
+        FastSpatialFilmFx.parallelRowsSync(height = height, pixelCount = width * height) { startRow, endRow ->
             val fb = baseSlice.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
             val rowBuf = FloatArray(width * 3)
             var y = startRow

@@ -26,6 +26,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.nio.charset.CharacterCodingException
 
 internal data class ExportPreset(
     val name: String,
@@ -78,7 +79,7 @@ internal object ExportPresetCodec {
 
     /** Throws on a malformed document. Presets naming an unknown enum value are dropped. */
     fun decode(text: String): ExportPresetDocument {
-        val root = JSONObject(text)
+        val root = AtomicJsonStore.parseObject(text)
         require(root.optString("schema") == SCHEMA) { "not an export-presets document" }
         val version = root.optInt("version", -1)
         require(version == VERSION) { "unsupported export-presets version $version" }
@@ -166,9 +167,15 @@ internal class FileExportPresetRepository(private val file: File) : ExportPreset
     /** A damaged document is moved aside (never silently overwritten) and reads as empty. */
     private fun readLocked(): ExportPresetDocument {
         if (!file.isFile) return ExportPresetDocument()
-        val text = AtomicJsonStore.readUtf8(file, ExportPresetCodec.MAX_BYTES)
         return try {
+            val text = AtomicJsonStore.readUtf8(file, ExportPresetCodec.MAX_BYTES)
             ExportPresetCodec.decode(text)
+        } catch (failure: DocumentLimitException) {
+            AtomicJsonStore.quarantine(file)
+            ExportPresetDocument()
+        } catch (failure: CharacterCodingException) {
+            AtomicJsonStore.quarantine(file)
+            ExportPresetDocument()
         } catch (failure: IOException) {
             throw failure
         } catch (failure: Exception) {

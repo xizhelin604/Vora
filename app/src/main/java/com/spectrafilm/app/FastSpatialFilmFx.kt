@@ -16,7 +16,10 @@ package com.spectrafilm.app
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.coroutineScope
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.pow
@@ -241,11 +244,19 @@ internal object FastSpatialFilmFx {
     // 4. Row-chunked parallel execution on Dispatchers.Default
     // -----------------------------------------------------------------------
 
+    private val syncWorkerSeq = AtomicInteger(1)
+    private val syncPool by lazy {
+        val threads = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 7)
+        Executors.newFixedThreadPool(threads) { r ->
+            Thread(r, "vora-fx-${syncWorkerSeq.getAndIncrement()}").apply { isDaemon = true }
+        }
+    }
+
     /**
      * Execute [processRows]`(startRow, endRow)` across [height] rows in parallel chunks on
-     * [Dispatchers.Default] when image size justifies concurrency; runs inline for small tiles.
+     * [Dispatchers.Default] using structured concurrency without blocking any dispatcher thread.
      */
-    fun parallelRows(
+    suspend fun parallelRows(
         height: Int,
         pixelCount: Int,
         minParallelPixels: Int = 65_536,
@@ -262,7 +273,7 @@ internal object FastSpatialFilmFx {
             return
         }
         val rowsPerWorker = (height + workers - 1) / workers
-        runBlocking(Dispatchers.Default) {
+        coroutineScope {
             val jobs = ArrayList<kotlinx.coroutines.Deferred<Unit>>(workers)
             var w = 0
             while (w < workers) {
@@ -273,6 +284,45 @@ internal object FastSpatialFilmFx {
                 w++
             }
             jobs.awaitAll()
+        }
+    }
+
+    /**
+     * Synchronous row-chunked parallel execution for non-suspend callers, using a dedicated
+     * daemon pool plus the calling thread (never calling `runBlocking(Dispatchers.Default)`).
+     */
+    fun parallelRowsSync(
+        height: Int,
+        pixelCount: Int,
+        minParallelPixels: Int = 65_536,
+        processRows: (startRow: Int, endRow: Int) -> Unit,
+    ) {
+        if (height <= 0) return
+        val workers = if (pixelCount >= minParallelPixels && height >= 16) {
+            Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
+        } else {
+            1
+        }
+        if (workers <= 1) {
+            processRows(0, height)
+            return
+        }
+        val rowsPerWorker = (height + workers - 1) / workers
+        val futures = ArrayList<Future<*>>(workers - 1)
+        var w = 1
+        while (w < workers) {
+            val start = w * rowsPerWorker
+            val end = minOf(height, start + rowsPerWorker)
+            if (start >= end) break
+            futures.add(syncPool.submit { processRows(start, end) })
+            w++
+        }
+        val firstEnd = minOf(height, rowsPerWorker)
+        if (firstEnd > 0) {
+            processRows(0, firstEnd)
+        }
+        for (f in futures) {
+            f.get()
         }
     }
 
