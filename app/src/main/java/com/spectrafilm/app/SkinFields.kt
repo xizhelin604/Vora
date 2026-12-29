@@ -198,6 +198,12 @@ internal object SkinFields {
             st to seg
         }
 
+    /** Release the LiteRT skin segmenter and its native buffers under memory pressure. */
+    suspend fun releaseRuntime() {
+        val seg = synchronized(runtimeLock) { segmenter } ?: return
+        seg.close()
+    }
+
     private val ONE_OFF = SkinSourceKey(null, "one-off", 0)
 
     /** Long edge a one-off find decodes at, like the editor's preview proxy. */

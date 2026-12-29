@@ -173,17 +173,20 @@ internal fun CameraLutViewfinder(
     liveUniformGeneration: Long = 0L,
     modifier: Modifier = Modifier,
     onPreviewSurfaceReady: (Surface) -> Unit,
-    onPreviewSurfaceDestroyed: () -> Unit,
+    onPreviewSurfaceDestroyed: (Surface) -> Unit,
+    onBeforeSurfaceDestroyed: (() -> Unit)? = null,
     onFrameRendered: (() -> Unit)? = null,
 ) {
     val onReadyRef = rememberUpdatedState(onPreviewSurfaceReady)
     val onDestroyedRef = rememberUpdatedState(onPreviewSurfaceDestroyed)
+    val onBeforeDestroyedRef = rememberUpdatedState(onBeforeSurfaceDestroyed)
     val onFrameRenderedRef = rememberUpdatedState(onFrameRendered)
 
     val renderer = remember {
         CameraLutGlRenderer(
             onCameraSurfaceCreated = { surface -> onReadyRef.value(surface) },
-            onCameraSurfaceDestroyed = { onDestroyedRef.value() },
+            onCameraSurfaceDestroyed = { surface -> onDestroyedRef.value(surface) },
+            onBeforeOutputSurfaceDestroyed = { onBeforeDestroyedRef.value?.invoke() },
             onTextureFrameUpdated = { onFrameRenderedRef.value?.invoke() },
         )
     }
@@ -225,15 +228,19 @@ internal fun CameraLutViewfinder(
  */
 private class CameraLutGlRenderer(
     private val onCameraSurfaceCreated: (Surface) -> Unit,
-    private val onCameraSurfaceDestroyed: () -> Unit,
+    private val onCameraSurfaceDestroyed: (Surface) -> Unit,
+    private val onBeforeOutputSurfaceDestroyed: () -> Unit,
     private val onTextureFrameUpdated: () -> Unit,
 ) {
     private val glThread = HandlerThread("VoraViewfinderGL").apply { start() }
     private val glHandler = Handler(glThread.looper)
+    private val mainHandler = Handler(android.os.Looper.getMainLooper())
 
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
     private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var boundOutputTexture: SurfaceTexture? = null
+    @Volatile private var activeOutputTexture: SurfaceTexture? = null
 
     private var program = 0
     private var oesTexId = 0
@@ -298,6 +305,7 @@ private class CameraLutGlRenderer(
         override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
             viewWidth = width
             viewHeight = height
+            activeOutputTexture = surface
             glHandler.post { initGl(surface, width, height) }
         }
 
@@ -305,7 +313,7 @@ private class CameraLutGlRenderer(
             viewWidth = width
             viewHeight = height
             glHandler.post {
-                if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+                if (eglDisplay != EGL14.EGL_NO_DISPLAY && boundOutputTexture === surface) {
                     GLES30.glViewport(0, 0, width, height)
                     drawFrame()
                 }
@@ -313,8 +321,15 @@ private class CameraLutGlRenderer(
         }
 
         override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-            glHandler.post { tearDownGl() }
-            return true
+            if (activeOutputTexture === surface) {
+                activeOutputTexture = null
+            }
+            // Stop Camera2 repeating stream on the main thread before tearing down GL surfaces.
+            runCatching { onBeforeOutputSurfaceDestroyed() }
+            // Return false so TextureView does not synchronously release `surface` while the GL
+            // thread may still be initializing or swapping buffers; tearDownGl releases it safely.
+            glHandler.post { tearDownGl(releaseOutputTexture = surface) }
+            return false
         }
 
         override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
@@ -376,58 +391,84 @@ private class CameraLutGlRenderer(
     fun release() {
         if (released) return
         released = true
+        activeOutputTexture = null
+        runCatching { onBeforeOutputSurfaceDestroyed() }
         glHandler.post {
-            tearDownGl()
+            tearDownGl(releaseOutputTexture = boundOutputTexture)
             glThread.quitSafely()
         }
     }
 
     private fun initGl(outputTexture: SurfaceTexture, width: Int, height: Int) {
-        if (released) return
-        tearDownGl()
+        if (released || activeOutputTexture !== outputTexture) {
+            runCatching { outputTexture.release() }
+            return
+        }
+        tearDownGl(releaseOutputTexture = boundOutputTexture?.takeIf { it !== outputTexture })
 
-        val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-        val version = IntArray(2)
-        if (!EGL14.eglInitialize(display, version, 0, version, 1)) {
-            Diag.w("CameraLutViewfinder: eglInitialize failed")
-            return
-        }
-        val configAttribs = intArrayOf(
-            EGL14.EGL_RENDERABLE_TYPE, 0x0040, // EGL_OPENGL_ES3_BIT_KHR
-            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
-            EGL14.EGL_RED_SIZE, 8,
-            EGL14.EGL_GREEN_SIZE, 8,
-            EGL14.EGL_BLUE_SIZE, 8,
-            EGL14.EGL_ALPHA_SIZE, 8,
-            EGL14.EGL_NONE,
-        )
-        val configs = arrayOfNulls<EGLConfig>(1)
-        val numConfigs = IntArray(1)
-        if (!EGL14.eglChooseConfig(display, configAttribs, 0, configs, 0, 1, numConfigs, 0) || numConfigs[0] <= 0) {
-            Diag.w("CameraLutViewfinder: eglChooseConfig failed")
-            EGL14.eglTerminate(display)
-            return
-        }
-        val config = configs[0]!!
-        val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
-        val context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
-        val surface = EGL14.eglCreateWindowSurface(display, config, outputTexture, intArrayOf(EGL14.EGL_NONE), 0)
-        if (context == EGL14.EGL_NO_CONTEXT || surface == EGL14.EGL_NO_SURFACE) {
-            Diag.w("CameraLutViewfinder: eglCreateContext/Surface failed")
-            EGL14.eglTerminate(display)
-            return
-        }
-        if (!EGL14.eglMakeCurrent(display, surface, surface, context)) {
-            Diag.w("CameraLutViewfinder: eglMakeCurrent failed")
-            EGL14.eglDestroySurface(display, surface)
-            EGL14.eglDestroyContext(display, context)
-            EGL14.eglTerminate(display)
+        var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
+        var context: EGLContext = EGL14.EGL_NO_CONTEXT
+        var surface: EGLSurface = EGL14.EGL_NO_SURFACE
+        try {
+            display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            val version = IntArray(2)
+            if (!EGL14.eglInitialize(display, version, 0, version, 1)) {
+                Diag.w("CameraLutViewfinder: eglInitialize failed")
+                display = EGL14.EGL_NO_DISPLAY
+                return
+            }
+            val configAttribs = intArrayOf(
+                EGL14.EGL_RENDERABLE_TYPE, 0x0040, // EGL_OPENGL_ES3_BIT_KHR
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_NONE,
+            )
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val numConfigs = IntArray(1)
+            if (!EGL14.eglChooseConfig(display, configAttribs, 0, configs, 0, 1, numConfigs, 0) || numConfigs[0] <= 0) {
+                Diag.w("CameraLutViewfinder: eglChooseConfig failed")
+                EGL14.eglTerminate(display)
+                display = EGL14.EGL_NO_DISPLAY
+                return
+            }
+            val config = configs[0]!!
+            val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
+            context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+            surface = EGL14.eglCreateWindowSurface(display, config, outputTexture, intArrayOf(EGL14.EGL_NONE), 0)
+            if (context == EGL14.EGL_NO_CONTEXT || surface == EGL14.EGL_NO_SURFACE) {
+                Diag.w("CameraLutViewfinder: eglCreateContext/Surface failed")
+                if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
+                if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
+                EGL14.eglTerminate(display)
+                return
+            }
+            if (!EGL14.eglMakeCurrent(display, surface, surface, context)) {
+                Diag.w("CameraLutViewfinder: eglMakeCurrent failed")
+                EGL14.eglDestroySurface(display, surface)
+                EGL14.eglDestroyContext(display, context)
+                EGL14.eglTerminate(display)
+                return
+            }
+        } catch (t: Throwable) {
+            Diag.w("CameraLutViewfinder: initGl failed: ${t.javaClass.simpleName}: ${t.message}")
+            if (display != EGL14.EGL_NO_DISPLAY) {
+                if (surface != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, surface) }
+                if (context != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, context) }
+                runCatching { EGL14.eglTerminate(display) }
+            }
+            if (activeOutputTexture !== outputTexture) {
+                runCatching { outputTexture.release() }
+            }
             return
         }
 
         eglDisplay = display
         eglContext = context
         eglSurface = surface
+        boundOutputTexture = outputTexture
 
         GLES30.glViewport(0, 0, width, height)
         program = buildProgram(VERT_SHADER, FRAG_SHADER)
@@ -483,7 +524,7 @@ private class CameraLutGlRenderer(
         val camSurf = Surface(camTex)
         cameraSurfaceTexture = camTex
         cameraSurface = camSurf
-        onCameraSurfaceCreated(camSurf)
+        mainHandler.post { onCameraSurfaceCreated(camSurf) }
     }
 
     private fun uploadLut(lut: CubeLut, generation: Long) {
@@ -608,13 +649,16 @@ private class CameraLutGlRenderer(
         EGL14.eglSwapBuffers(eglDisplay, eglSurface)
     }
 
-    private fun tearDownGl() {
-        val hadSurface = cameraSurface != null
-        runCatching { cameraSurface?.release() }
-        runCatching { cameraSurfaceTexture?.release() }
+    private fun tearDownGl(releaseOutputTexture: SurfaceTexture? = null) {
+        val destroyedSurf = cameraSurface
         cameraSurface = null
+        val destroyedTex = cameraSurfaceTexture
         cameraSurfaceTexture = null
-        if (hadSurface) onCameraSurfaceDestroyed()
+        if (destroyedSurf != null) {
+            mainHandler.post { onCameraSurfaceDestroyed(destroyedSurf) }
+        }
+        runCatching { destroyedSurf?.release() }
+        runCatching { destroyedTex?.release() }
 
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
             if (program != 0) {
@@ -638,6 +682,11 @@ private class CameraLutGlRenderer(
         eglDisplay = EGL14.EGL_NO_DISPLAY
         eglContext = EGL14.EGL_NO_CONTEXT
         eglSurface = EGL14.EGL_NO_SURFACE
+        val bound = boundOutputTexture
+        if (releaseOutputTexture != null) {
+            if (bound === releaseOutputTexture) boundOutputTexture = null
+            runCatching { releaseOutputTexture.release() }
+        }
     }
 
     private fun buildProgram(vsrc: String, fsrc: String): Int {

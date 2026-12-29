@@ -253,7 +253,7 @@ internal fun rawResultToLinearImage(result: LinearResult, maxEdge: Int): LinearI
         val longest = max(width, height)
         var step = 1
         while (longest / step > maxEdge) step++
-        val exportScale = maxEdge > HALF_DECODE_EDGE_THRESHOLD
+        val exportScale = maxEdge >= HALF_DECODE_EDGE_THRESHOLD || requiredBytes > 32 * 1024 * 1024
 
         return if (step <= 1 && exportScale) {
             val image = LinearImage.fromDataLease(

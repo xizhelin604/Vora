@@ -557,77 +557,91 @@ struct Band {
 
 // Filter and compress one band. Self-contained so it can run on any thread.
 void runBand(const RowSource& rows, Band& band, int width, size_t rowSamples,
-             size_t rowBytes) {
+             size_t rowBytes) noexcept {
     (void)width;
-    const size_t filteredRowBytes = rowBytes + 1;
-    std::vector<uint16_t> current(rowSamples);
-    std::vector<uint16_t> previous(rowSamples);
-    std::vector<uint8_t> filteredRow(filteredRowBytes);
-    // The first row of a band needs the band above it, which is read from the
-    // source rather than shared, so bands stay independent.
-    const bool hasPrev = band.y0 > 0;
-    if (hasPrev) rows.rowInto(band.y0 - 1, previous.data());
-
-    z_stream stream{};
-    // Raw deflate (negative windowBits): the zlib header and adler32 are written
-    // once around the concatenation, not once per band.
-    if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -15, 8,
-                     Z_DEFAULT_STRATEGY) != Z_OK) {
-        band.error = "zlib initialisation failed";
-        return;
-    }
-    std::vector<uint8_t> out(64u * 1024u);
-    band.adler = adler32(0L, Z_NULL, 0);
-    band.deflated.clear();
-
-    for (int y = band.y0; y < band.y1; ++y) {
-        rows.rowInto(y, current.data());
-        const bool havePrev = (y > band.y0) || hasPrev;
-        // Samples are big-endian on the wire; filter the wire bytes, not the
-        // native ones, or the filter would be computed on a different image.
+    try {
+        const size_t filteredRowBytes = rowBytes + 1;
+        std::vector<uint16_t> current(rowSamples);
+        std::vector<uint16_t> previous(rowSamples);
+        std::vector<uint8_t> filteredRow(filteredRowBytes);
         std::vector<uint8_t> wire(rowBytes);
-        for (size_t x = 0; x < rowSamples; ++x) {
-            wire[x * 2] = static_cast<uint8_t>(current[x] >> 8);
-            wire[x * 2 + 1] = static_cast<uint8_t>(current[x] & 0xFF);
-        }
         std::vector<uint8_t> prevWire;
-        if (havePrev) {
-            prevWire.resize(rowBytes);
-            for (size_t x = 0; x < rowSamples; ++x) {
-                prevWire[x * 2] = static_cast<uint8_t>(previous[x] >> 8);
-                prevWire[x * 2 + 1] = static_cast<uint8_t>(previous[x] & 0xFF);
-            }
+        // The first row of a band needs the band above it, which is read from the
+        // source rather than shared, so bands stay independent.
+        const bool hasPrev = band.y0 > 0;
+        if (hasPrev) rows.rowInto(band.y0 - 1, previous.data());
+
+        z_stream stream{};
+        // Raw deflate (negative windowBits): the zlib header and adler32 are written
+        // once around the concatenation, not once per band.
+        if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -15, 8,
+                         Z_DEFAULT_STRATEGY) != Z_OK) {
+            band.error = "zlib initialisation failed";
+            return;
         }
-        filterRow(wire.data(), havePrev ? prevWire.data() : nullptr, rowBytes,
-                  filteredRow.data());
-        band.adler = adler32(band.adler, filteredRow.data(),
-                             static_cast<uInt>(filteredRowBytes));
-        band.filteredBytes += filteredRowBytes;
+        struct DeflateGuard {
+            z_stream* s;
+            ~DeflateGuard() { deflateEnd(s); }
+        } deflateGuard{&stream};
 
-        stream.next_in = filteredRow.data();
-        stream.avail_in = static_cast<uInt>(filteredRowBytes);
-        const bool lastRow = (y + 1 == band.y1);
-        const int flush = (lastRow && band.last) ? Z_FINISH
-                        : (lastRow ? Z_SYNC_FLUSH : Z_NO_FLUSH);
-        int rc = Z_OK;
-        do {
-            stream.next_out = out.data();
-            stream.avail_out = static_cast<uInt>(out.size());
-            rc = deflate(&stream, flush);
-            if (rc != Z_OK && rc != Z_STREAM_END && rc != Z_BUF_ERROR) {
-                band.error = "zlib deflate failed";
-                deflateEnd(&stream);
-                return;
+        std::vector<uint8_t> out(64u * 1024u);
+        band.adler = adler32(0L, Z_NULL, 0);
+        band.deflated.clear();
+
+        for (int y = band.y0; y < band.y1; ++y) {
+            rows.rowInto(y, current.data());
+            const bool havePrev = (y > band.y0) || hasPrev;
+            // Samples are big-endian on the wire; filter the wire bytes, not the
+            // native ones, or the filter would be computed on a different image.
+            for (size_t x = 0; x < rowSamples; ++x) {
+                wire[x * 2] = static_cast<uint8_t>(current[x] >> 8);
+                wire[x * 2 + 1] = static_cast<uint8_t>(current[x] & 0xFF);
             }
-            const size_t produced = out.size() - stream.avail_out;
-            band.deflated.insert(band.deflated.end(), out.data(), out.data() + produced);
-        } while (stream.avail_in != 0 || stream.avail_out == 0 ||
-                 (flush == Z_FINISH && rc != Z_STREAM_END));
+            if (havePrev) {
+                if (prevWire.size() != rowBytes) prevWire.resize(rowBytes);
+                for (size_t x = 0; x < rowSamples; ++x) {
+                    prevWire[x * 2] = static_cast<uint8_t>(previous[x] >> 8);
+                    prevWire[x * 2 + 1] = static_cast<uint8_t>(previous[x] & 0xFF);
+                }
+            }
+            filterRow(wire.data(), havePrev ? prevWire.data() : nullptr, rowBytes,
+                      filteredRow.data());
+            band.adler = adler32(band.adler, filteredRow.data(),
+                                 static_cast<uInt>(filteredRowBytes));
+            band.filteredBytes += filteredRowBytes;
 
-        current.swap(previous);
+            stream.next_in = filteredRow.data();
+            stream.avail_in = static_cast<uInt>(filteredRowBytes);
+            const bool lastRow = (y + 1 == band.y1);
+            const int flush = (lastRow && band.last) ? Z_FINISH
+                            : (lastRow ? Z_SYNC_FLUSH : Z_NO_FLUSH);
+            int rc = Z_OK;
+            do {
+                stream.next_out = out.data();
+                stream.avail_out = static_cast<uInt>(out.size());
+                rc = deflate(&stream, flush);
+                if (rc != Z_OK && rc != Z_STREAM_END && rc != Z_BUF_ERROR) {
+                    band.error = "zlib deflate failed";
+                    return;
+                }
+                const size_t produced = out.size() - stream.avail_out;
+                band.deflated.insert(band.deflated.end(), out.data(), out.data() + produced);
+            } while (stream.avail_in != 0 || stream.avail_out == 0 ||
+                     (flush == Z_FINISH && rc != Z_STREAM_END));
+
+            current.swap(previous);
+        }
+        band.ok = true;
+    } catch (const std::bad_alloc&) {
+        band.ok = false;
+        band.error = "out of memory";
+    } catch (const std::exception& e) {
+        band.ok = false;
+        band.error = e.what() ? e.what() : "band encode failed";
+    } catch (...) {
+        band.ok = false;
+        band.error = "band encode failed";
     }
-    deflateEnd(&stream);
-    band.ok = true;
 }
 
 // Emit the whole zlib stream (header, every band in order, adler32) into [sink].
@@ -657,17 +671,34 @@ ZlibStatus deflateRowsBanded(const RowSource& rows, int width, int height,
     while (next < bands.size()) {
         if (isCancelled(cancellation)) { sink.discard(); return ZlibStatus::Cancelled; }
         const size_t wave = std::min(static_cast<size_t>(workers), bands.size() - next);
-        std::vector<std::thread> threads;
-        threads.reserve(wave > 0 ? wave - 1 : 0);
-        for (size_t i = 1; i < wave; ++i) {
-            Band* band = &bands[next + i];
-            threads.emplace_back([&rows, band, width, rowSamples, rowBytes]() {
+        {
+            std::vector<std::thread> threads;
+            struct ThreadJoinGuard {
+                std::vector<std::thread>& list;
+                ~ThreadJoinGuard() {
+                    for (std::thread& t : list) {
+                        if (t.joinable()) t.join();
+                    }
+                }
+            } joinGuard{threads};
+            threads.reserve(wave > 0 ? wave - 1 : 0);
+            std::vector<Band*> inlineBands;
+            for (size_t i = 1; i < wave; ++i) {
+                Band* band = &bands[next + i];
+                try {
+                    threads.emplace_back([&rows, band, width, rowSamples, rowBytes]() noexcept {
+                        runBand(rows, *band, width, rowSamples, rowBytes);
+                    });
+                } catch (...) {
+                    inlineBands.push_back(band);
+                }
+            }
+            // The caller's thread takes one band too rather than waiting on all of them.
+            runBand(rows, bands[next], width, rowSamples, rowBytes);
+            for (Band* band : inlineBands) {
                 runBand(rows, *band, width, rowSamples, rowBytes);
-            });
+            }
         }
-        // The caller's thread takes one band too rather than waiting on all of them.
-        runBand(rows, bands[next], width, rowSamples, rowBytes);
-        for (std::thread& t : threads) t.join();
 
         for (size_t i = 0; i < wave; ++i) {
             Band& band = bands[next + i];

@@ -22,6 +22,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.annotation.RequiresApi
 import java.util.concurrent.atomic.AtomicLong
 
 internal enum class HapticTier {
@@ -199,6 +200,7 @@ internal object GrainHaptics {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun buildEffect(vibrator: Vibrator, tier: HapticTier): VibrationEffect {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             when (tier) {

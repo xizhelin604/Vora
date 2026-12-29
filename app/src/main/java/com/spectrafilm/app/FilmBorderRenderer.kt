@@ -32,11 +32,17 @@ internal object FilmBorderRenderer {
         // Pre-flight the framed canvas: a 60 MP RAW plus a wide instant/paper margin can ask for
         // well over a gigabyte. Fail with a recoverable memory error (mapped to the export's
         // "not enough memory" message) instead of letting the allocation tip the process over.
-        val bytesPerPixel = when (config) {
-            Bitmap.Config.RGBA_F16 -> 8L
-            Bitmap.Config.RGB_565, Bitmap.Config.ARGB_4444 -> 2L
-            Bitmap.Config.ALPHA_8 -> 1L
-            else -> 4L
+        val bytesPerPixel = if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            config == Bitmap.Config.RGBA_F16
+        ) {
+            8L
+        } else {
+            when (config) {
+                Bitmap.Config.RGB_565, Bitmap.Config.ARGB_4444 -> 2L
+                Bitmap.Config.ALPHA_8 -> 1L
+                else -> 4L
+            }
         }
         val framedBytes = layout.outWidth.toLong() * layout.outHeight.toLong() * bytesPerPixel
         if (layout.outWidth <= 0 || layout.outHeight <= 0 || framedBytes > MAX_FRAMED_BYTES) {

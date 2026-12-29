@@ -16,6 +16,7 @@
 -keep class com.spectrafilm.libraw.RawDecoder { *; }
 -keep class com.spectrafilm.libraw.RawDecoder$NativeResult { *; }
 -keep class com.spectrafilm.libraw.RawDecodeException { *; }
+-keep class com.spectrafilm.libraw.RawFileMetadata { *; }
 # Ticket #158's separately packaged release probe hashes the production
 # malloc-backed result through this public lease ABI. R8 cannot see that
 # cross-APK call edge, so retain the exact method/class names it invokes.

@@ -114,6 +114,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -250,6 +251,7 @@ internal fun LightboxScreen(
     DarkSystemBars()
 
     val context = LocalContext.current
+    val resources = LocalResources.current
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -359,19 +361,19 @@ internal fun LightboxScreen(
         if (!prog.finished) return@LaunchedEffect
         val message = when {
             prog.cancelled && prog.succeededCount > 0 ->
-                context.getString(R.string.lightbox_batch_export_cancelled_partial, prog.succeededCount)
+                resources.getString(R.string.lightbox_batch_export_cancelled_partial, prog.succeededCount)
             prog.cancelled ->
-                context.getString(R.string.lightbox_batch_export_cancelled)
+                resources.getString(R.string.lightbox_batch_export_cancelled)
             prog.failedCount > 0 && prog.succeededCount > 0 ->
-                context.getString(
+                resources.getString(
                     R.string.lightbox_batch_export_done_with_failures,
                     prog.succeededCount,
                     prog.failedCount,
                 )
             prog.failedCount > 0 ->
-                context.getString(R.string.lightbox_batch_export_all_failed, prog.failedCount)
+                resources.getString(R.string.lightbox_batch_export_all_failed, prog.failedCount)
             else ->
-                context.getString(R.string.lightbox_batch_export_done, prog.succeededCount)
+                resources.getString(R.string.lightbox_batch_export_done, prog.succeededCount)
         }
         LightboxBatchExportController.acknowledgeFinished()
         exitSelectionMode()
@@ -389,7 +391,7 @@ internal fun LightboxScreen(
             LightboxBatchExportStart.BUSY -> {
                 scope.launch {
                     snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(context.getString(R.string.lightbox_batch_export_busy))
+                    snackbarHostState.showSnackbar(resources.getString(R.string.lightbox_batch_export_busy))
                 }
             }
             LightboxBatchExportStart.EMPTY -> Unit
@@ -406,7 +408,7 @@ internal fun LightboxScreen(
         } else if (!granted) {
             scope.launch {
                 snackbarHostState.currentSnackbarData?.dismiss()
-                snackbarHostState.showSnackbar(context.getString(R.string.editor_toast_storage_permission))
+                snackbarHostState.showSnackbar(resources.getString(R.string.editor_toast_storage_permission))
             }
         }
     }
@@ -446,7 +448,7 @@ internal fun LightboxScreen(
                 if (updatedCount > 0) {
                     snackbarHostState.currentSnackbarData?.dismiss()
                     snackbarHostState.showSnackbar(
-                        message = context.getString(R.string.lightbox_batch_edit_done, updatedCount),
+                        message = resources.getString(R.string.lightbox_batch_edit_done, updatedCount),
                         duration = SnackbarDuration.Short,
                     )
                 }
@@ -487,7 +489,7 @@ internal fun LightboxScreen(
             ExternalImportStart.BUSY -> {
                 scope.launch {
                     snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(context.getString(R.string.lightbox_import_busy))
+                    snackbarHostState.showSnackbar(resources.getString(R.string.lightbox_import_busy))
                 }
             }
             ExternalImportStart.EMPTY -> Unit
@@ -528,8 +530,8 @@ internal fun LightboxScreen(
             scope.launch {
                 snackbarHostState.currentSnackbarData?.dismiss()
                 val action = snackbarHostState.showSnackbar(
-                    message = context.getString(R.string.lightbox_import_picker_fallback_prompt),
-                    actionLabel = context.getString(R.string.lightbox_import_picker_fallback_action),
+                    message = resources.getString(R.string.lightbox_import_picker_fallback_prompt),
+                    actionLabel = resources.getString(R.string.lightbox_import_picker_fallback_action),
                     withDismissAction = true,
                     duration = SnackbarDuration.Short,
                 )
@@ -671,7 +673,7 @@ internal fun LightboxScreen(
                                                 scope.launch {
                                                     snackbarHostState.currentSnackbarData?.dismiss()
                                                     snackbarHostState.showSnackbar(
-                                                        context.getString(R.string.lightbox_importing_still_wait),
+                                                        resources.getString(R.string.lightbox_importing_still_wait),
                                                     )
                                                 }
                                             }
@@ -1038,7 +1040,7 @@ internal fun LightboxScreen(
                         if (deleted > 0) {
                             snackbarHostState.currentSnackbarData?.dismiss()
                             snackbarHostState.showSnackbar(
-                                message = context.getString(R.string.lightbox_batch_delete_done, deleted),
+                                message = resources.getString(R.string.lightbox_batch_delete_done, deleted),
                                 duration = SnackbarDuration.Short,
                             )
                         }

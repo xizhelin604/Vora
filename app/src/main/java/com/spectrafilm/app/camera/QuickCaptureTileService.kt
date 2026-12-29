@@ -8,6 +8,7 @@
  */
 package com.spectrafilm.app.camera
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -40,6 +41,7 @@ class QuickCaptureTileService : TileService() {
         }
     }
 
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     private fun launchQuickCapture() {
         val intent = Intent(this, MainActivity::class.java).apply {
             action = LauncherShortcut.QUICK_CAPTURE.action

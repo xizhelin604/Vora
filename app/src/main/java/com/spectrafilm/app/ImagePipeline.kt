@@ -93,7 +93,45 @@ private val PROPHOTO_TO_SRGB = floatArrayOf(
  * approximation, then sRGB-encoded. This is only a viewing reference, not a render path.
  */
 fun linearToDisplayBitmap(img: LinearImage): Bitmap =
-    Bitmap.createBitmap(linearToDisplayArgb(img), img.width, img.height, Bitmap.Config.ARGB_8888)
+    linearToDisplayBitmapWithMatrix(img, PROPHOTO_TO_SRGB)
+
+private fun linearToDisplayBitmapWithMatrix(img: LinearImage, m: FloatArray): Bitmap {
+    val w = img.width
+    val h = img.height
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    try {
+        img.acquireDataLease().use { lease ->
+            val f = lease.data.asFloatBuffer()
+            // Write pixels in horizontal bands (~2 MB scratch) instead of IntArray(w * h)
+            // (~200 MB at 50 MP), avoiding ART heap OOM on full-res Original captures/exports.
+            val bandRows = (512 * 1024 / w).coerceIn(1, h)
+            val rowPix = IntArray(w * bandRows)
+            var y = 0
+            while (y < h) {
+                val rows = minOf(bandRows, h - y)
+                val count = w * rows
+                val basePixel = y * w
+                for (k in 0 until count) {
+                    val i = (basePixel + k) * 3
+                    val pr = f.get(i); val pg = f.get(i + 1); val pb = f.get(i + 2)
+                    val rl = m[0] * pr + m[1] * pg + m[2] * pb
+                    val gl = m[3] * pr + m[4] * pg + m[5] * pb
+                    val bl = m[6] * pr + m[7] * pg + m[8] * pb
+                    val r = (linearToSrgb(rl) * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    val g = (linearToSrgb(gl) * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    val b = (linearToSrgb(bl) * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    rowPix[k] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                }
+                bmp.setPixels(rowPix, 0, w, 0, y, w, rows)
+                y += rows
+            }
+        }
+        return bmp
+    } catch (t: Throwable) {
+        if (!bmp.isRecycled) bmp.recycle()
+        throw t
+    }
+}
 
 /** [img] as display-sRGB packed ARGB (`width*height`, row-major), the pixels [linearToDisplayBitmap] shows. */
 fun linearToDisplayArgb(img: LinearImage): IntArray {
@@ -239,34 +277,16 @@ fun renderOriginalLinearBitmap(
 
 private fun linearToDisplayBitmap(img: LinearImage, undoMatrix: FloatArray?): Bitmap {
     if (undoMatrix == null) return linearToDisplayBitmap(img)
-    val w = img.width
-    val h = img.height
-    val px = img.acquireDataLease().use { lease ->
-        val f = lease.data.asFloatBuffer()
-        val p2s = PROPHOTO_TO_SRGB
-        // Compose PROPHOTO_TO_SRGB * undoMatrix once so every pixel does a single 3x3 multiply.
-        val m = FloatArray(9)
-        for (r in 0..2) for (c in 0..2) {
-            m[r * 3 + c] =
-                p2s[r * 3 + 0] * undoMatrix[0 * 3 + c] +
-                p2s[r * 3 + 1] * undoMatrix[1 * 3 + c] +
-                p2s[r * 3 + 2] * undoMatrix[2 * 3 + c]
-        }
-        val out = IntArray(w * h)
-        for (p in 0 until w * h) {
-            val i = p * 3
-            val pr = f.get(i); val pg = f.get(i + 1); val pb = f.get(i + 2)
-            val rl = m[0] * pr + m[1] * pg + m[2] * pb
-            val gl = m[3] * pr + m[4] * pg + m[5] * pb
-            val bl = m[6] * pr + m[7] * pg + m[8] * pb
-            val r = (linearToSrgb(rl) * 255f + 0.5f).toInt().coerceIn(0, 255)
-            val g = (linearToSrgb(gl) * 255f + 0.5f).toInt().coerceIn(0, 255)
-            val b = (linearToSrgb(bl) * 255f + 0.5f).toInt().coerceIn(0, 255)
-            out[p] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-        }
-        out
+    val p2s = PROPHOTO_TO_SRGB
+    // Compose PROPHOTO_TO_SRGB * undoMatrix once so every pixel does a single 3x3 multiply.
+    val m = FloatArray(9)
+    for (r in 0..2) for (c in 0..2) {
+        m[r * 3 + c] =
+            p2s[r * 3 + 0] * undoMatrix[0 * 3 + c] +
+            p2s[r * 3 + 1] * undoMatrix[1 * 3 + c] +
+            p2s[r * 3 + 2] * undoMatrix[2 * 3 + c]
     }
-    return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    return linearToDisplayBitmapWithMatrix(img, m)
 }
 
 /**
@@ -487,19 +507,38 @@ fun decodeViaPlatform(
     // 4080x3060 DNG is a ~150 MB allocation that OOMs the ART heap ("Failed to allocate a
     // 149817619 byte allocation"). Downscale the bitmap (cheap native op) so the float
     // buffer is bounded by maxEdge regardless of whether the decoder honoured the hint.
-    val argb = if (bmp.config == Bitmap.Config.ARGB_8888) bmp
-    else bmp.copy(Bitmap.Config.ARGB_8888, false).also { bmp.recycle() }
-    val longest = max(argb.width, argb.height)
-    val safe = if (longest <= maxEdge) {
-        argb
-    } else {
-        val scale = maxEdge.toFloat() / longest
-        Bitmap.createScaledBitmap(
-            argb,
-            (argb.width * scale).toInt().coerceAtLeast(1),
-            (argb.height * scale).toInt().coerceAtLeast(1),
-            true,
-        ).also { argb.recycle() }
+    val argb = try {
+        if (bmp.config == Bitmap.Config.ARGB_8888) {
+            bmp
+        } else {
+            val copied = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                ?: throw OutOfMemoryError("ARGB_8888 bitmap copy failed")
+            bmp.recycle()
+            copied
+        }
+    } catch (t: Throwable) {
+        if (!bmp.isRecycled) bmp.recycle()
+        throw t
+    }
+    val effectiveMaxEdge = boundedPlatformMaxEdge(ctx, argb.width, argb.height, maxEdge)
+    val safe = try {
+        val longest = max(argb.width, argb.height)
+        if (longest <= effectiveMaxEdge) {
+            argb
+        } else {
+            val scale = effectiveMaxEdge.toFloat() / longest
+            val scaled = Bitmap.createScaledBitmap(
+                argb,
+                (argb.width * scale).toInt().coerceAtLeast(1),
+                (argb.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+            if (scaled !== argb) argb.recycle()
+            scaled
+        }
+    } catch (t: Throwable) {
+        if (!argb.isRecycled) argb.recycle()
+        throw t
     }
     try {
         return bitmapToLinearProPhoto(
@@ -508,7 +547,7 @@ fun decodeViaPlatform(
             isCancelled = isCancelled,
         )
     } finally {
-        safe.recycle()
+        if (!safe.isRecycled) safe.recycle()
     }
 }
 
@@ -541,15 +580,46 @@ fun readExifOrientation(ctx: Context, uri: Uri): ExifOrientation {
  * downscale nothing to do. [decodeViaPlatform] was fixed at the time; this path, which serves
  * the primary photo import, was not, so both now share the one helper.
  */
+/**
+ * Caps platform Bitmap decode resolution so 108 MP / 200 MP JPEGs/HEICs stay within the device's
+ * memory tier and never overflow [checkedRgbFloatByteCount] (Int.MAX_VALUE / 12 ≈ 178 MP).
+ */
+private fun boundedPlatformMaxEdge(
+    ctx: Context,
+    outWidth: Int,
+    outHeight: Int,
+    requestedMaxEdge: Int,
+): Int {
+    if (outWidth <= 0 || outHeight <= 0 || requestedMaxEdge <= MAX_EDGE_PX) return requestedMaxEdge
+    val tierMaxPixels = when (AppMemoryBudget.configure(ctx).tier) {
+        DeviceMemoryTier.COMPACT -> 36_000_000L
+        DeviceMemoryTier.STANDARD -> 48_000_000L
+        DeviceMemoryTier.LARGE -> 64_000_000L
+        DeviceMemoryTier.XLARGE -> 96_000_000L
+        DeviceMemoryTier.XXLARGE -> 128_000_000L
+    }
+    val hardMaxPixels = (Int.MAX_VALUE / (3L * Float.SIZE_BYTES)) - 1L
+    val pixelCap = minOf(tierMaxPixels, hardMaxPixels)
+    val longest = max(outWidth, outHeight).toLong()
+    val shortest = minOf(outWidth, outHeight).toLong().coerceAtLeast(1L)
+    val projectedLong = minOf(longest, requestedMaxEdge.toLong())
+    val projectedShort = (shortest * projectedLong / longest).coerceAtLeast(1L)
+    val projectedPixels = projectedLong * projectedShort
+    if (projectedPixels <= pixelCap) return requestedMaxEdge
+    val scale = kotlin.math.sqrt(pixelCap.toDouble() / projectedPixels.toDouble())
+    return (projectedLong * scale).toInt().coerceIn(MAX_EDGE_PX, requestedMaxEdge)
+}
+
 private fun decodeDownscaled(ctx: Context, uri: Uri, maxEdge: Int = MAX_EDGE_PX): Bitmap {
     val resolver = ctx.contentResolver
     // First pass: read bounds only.
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    val effectiveMaxEdge = boundedPlatformMaxEdge(ctx, bounds.outWidth, bounds.outHeight, maxEdge)
     val longest = max(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
 
     val opts = BitmapFactory.Options().apply {
-        inSampleSize = platformSampleSize(longest, maxEdge)
+        inSampleSize = platformSampleSize(longest, effectiveMaxEdge)
         inPreferredConfig = Bitmap.Config.ARGB_8888
     }
     val decoded = resolver.openInputStream(uri)?.use {
@@ -558,13 +628,20 @@ private fun decodeDownscaled(ctx: Context, uri: Uri, maxEdge: Int = MAX_EDGE_PX)
 
     // inSampleSize is power-of-two; do a final exact downscale if still over the cap.
     val long2 = max(decoded.width, decoded.height)
-    if (long2 <= maxEdge) return decoded
-    val scale = maxEdge.toFloat() / long2
-    val scaled = Bitmap.createScaledBitmap(
-        decoded, (decoded.width * scale).toInt().coerceAtLeast(1),
-        (decoded.height * scale).toInt().coerceAtLeast(1), true
-    )
-    if (scaled !== decoded) decoded.recycle()
+    if (long2 <= effectiveMaxEdge) return decoded
+    val scale = effectiveMaxEdge.toFloat() / long2
+    val scaled = try {
+        Bitmap.createScaledBitmap(
+            decoded,
+            (decoded.width * scale).toInt().coerceAtLeast(1),
+            (decoded.height * scale).toInt().coerceAtLeast(1),
+            true,
+        )
+    } catch (t: Throwable) {
+        if (!decoded.isRecycled) decoded.recycle()
+        throw t
+    }
+    if (scaled !== decoded && !decoded.isRecycled) decoded.recycle()
     return scaled
 }
 

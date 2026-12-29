@@ -213,8 +213,12 @@ internal object CustomPresetLutCache {
         deleteForPreset(cacheDir(context), presetId)
     }
 
-    internal fun clearMemoryForTest() {
+    fun clearMemoryCache() {
         synchronized(memoryLock) { memoryCache.clear() }
+    }
+
+    internal fun clearMemoryForTest() {
+        clearMemoryCache()
     }
 
     private fun pruneStaleForPresetDomain(

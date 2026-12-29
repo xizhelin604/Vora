@@ -862,30 +862,34 @@ internal fun CameraScreen(
         capturing = true
         GrainHaptics.shutterClick(context)
         scope.launch {
-            shutterFlash = true
-            launch {
-                delay(90L)
-                shutterFlash = false
-            }
-            val captureOrientationDeg = snappedDeviceOrientationDeg
-            val result = controller.capturePhoto(captureOrientationDeg)
-            val captureSelection = if (lutEnabled) selectedLook else GrainFilmLibrary.originalSelection()
-            result.onSuccess { frame ->
-                cameraError = null
-                CameraDevelopQueue.enqueue(
-                    context = appContext,
-                    frame = frame,
-                    publishToGallery = autoSaveGallery,
-                    filmSelection = captureSelection,
-                    aspectRatio = selectedAspectRatio,
-                    lensCalibration = activeLensCalibration,
-                )
-            }.onFailure { err ->
-                if (err !is CancellationException) {
-                    cameraError = err.message ?: err.javaClass.simpleName
+            try {
+                shutterFlash = true
+                launch {
+                    delay(90L)
+                    shutterFlash = false
                 }
+                val captureOrientationDeg = snappedDeviceOrientationDeg
+                val result = controller.capturePhoto(captureOrientationDeg)
+                val captureSelection = if (lutEnabled) selectedLook else GrainFilmLibrary.originalSelection()
+                result.onSuccess { frame ->
+                    cameraError = null
+                    CameraDevelopQueue.enqueue(
+                        context = appContext,
+                        frame = frame,
+                        publishToGallery = autoSaveGallery,
+                        filmSelection = captureSelection,
+                        aspectRatio = selectedAspectRatio,
+                        lensCalibration = activeLensCalibration,
+                    )
+                }.onFailure { err ->
+                    if (err !is CancellationException) {
+                        cameraError = err.message ?: err.javaClass.simpleName
+                    }
+                }
+            } finally {
+                shutterFlash = false
+                capturing = false
             }
-            capturing = false
         }
     }
 
@@ -1178,7 +1182,10 @@ internal fun CameraScreen(
                     liveUniformGeneration = effectiveUniformGen,
                     modifier = Modifier.fillMaxSize(),
                     onPreviewSurfaceReady = { s -> previewSurface = s },
-                    onPreviewSurfaceDestroyed = { previewSurface = null },
+                    onPreviewSurfaceDestroyed = { destroyed ->
+                        if (previewSurface === destroyed) previewSurface = null
+                    },
+                    onBeforeSurfaceDestroyed = { controller.closeCameraImmediately() },
                     onFrameRendered = {
                         val now = android.os.SystemClock.uptimeMillis()
                         if (now - lastPulseMs >= 33L) {
@@ -1342,6 +1349,18 @@ internal fun CameraScreen(
             }
         }
 
+        // Preserve one TextureView + EGL context + Camera2 preview surface across portrait /
+        // landscape rotations and landscape Live Recipe panel toggles without destroying/recreating.
+        val sharedViewfinderViewport = remember {
+            androidx.compose.runtime.movableContentOf<androidx.compose.ui.unit.Dp, Boolean> { cornerRadius, displayLandscapeFlag ->
+                ViewfinderViewportContent(
+                    cornerRadius = cornerRadius,
+                    displayLandscapeFlag = displayLandscapeFlag,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
         if (isLandscapeLayout) {
             // --- LANDSCAPE 3-COLUMN DARKROOM LAYOUT (maxWidth > maxHeight) ---
             BoxWithConstraints(
@@ -1384,11 +1403,7 @@ internal fun CameraScreen(
                                         viewfinderPulse
                                     },
                             ) {
-                                ViewfinderViewportContent(
-                                    cornerRadius = 20.dp,
-                                    displayLandscapeFlag = true,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                                sharedViewfinderViewport(20.dp, true)
                             }
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = liveRecipePeekingBase,
@@ -1536,11 +1551,7 @@ internal fun CameraScreen(
                                             viewfinderPulse
                                         },
                                 ) {
-                                    ViewfinderViewportContent(
-                                        cornerRadius = 22.dp,
-                                        displayLandscapeFlag = true,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                    sharedViewfinderViewport(22.dp, true)
                                 }
 
                                 // Top floating status chip
@@ -1803,14 +1814,17 @@ internal fun CameraScreen(
                                 viewfinderPulse
                             },
                     ) {
-                        ViewfinderViewportContent(
-                            cornerRadius = if (liveRecipeOpen) 0.dp else 24.dp,
-                            displayLandscapeFlag = isLandscapeDisplay,
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(top = frameTopOffset)
                                 .size(width = frameWidth, height = frameHeight),
-                        )
+                        ) {
+                            sharedViewfinderViewport(
+                                if (liveRecipeOpen) 0.dp else 24.dp,
+                                isLandscapeDisplay,
+                            )
+                        }
                     }
 
                     // --- Layer 2: Floating Liquid Glass HUD controls over the true-aspect viewfinder ---

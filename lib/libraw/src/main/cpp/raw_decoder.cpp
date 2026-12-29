@@ -2358,15 +2358,33 @@ bool aces2065ToProPhotoRGBImpl(float* rgb, size_t pixelCount,
         runRange(0, pixelCount);
     } else {
         std::vector<std::thread> threads;
+        struct ThreadJoinGuard {
+            std::vector<std::thread>& list;
+            ~ThreadJoinGuard() {
+                for (auto& t : list) {
+                    if (t.joinable()) t.join();
+                }
+            }
+        } joinGuard{threads};
         threads.reserve(workers - 1U);
         const size_t perWorker = (pixelCount + workers - 1U) / workers;
+        size_t fallbackStart = pixelCount;
         for (size_t w = 1U; w < workers; ++w) {
             const size_t s = w * perWorker;
             const size_t e = std::min(pixelCount, s + perWorker);
-            if (s < e) threads.emplace_back(runRange, s, e);
+            if (s < e) {
+                try {
+                    threads.emplace_back(runRange, s, e);
+                } catch (...) {
+                    fallbackStart = s;
+                    break;
+                }
+            }
         }
         runRange(0, std::min(pixelCount, perWorker));
-        for (auto& t : threads) t.join();
+        if (fallbackStart < pixelCount) {
+            runRange(fallbackStart, pixelCount);
+        }
     }
     return cancelFlag == nullptr ||
            !cancelFlag->load(std::memory_order_acquire);
@@ -2933,15 +2951,33 @@ DecodeResult finishDecode(DecodeLibRaw& raw, const DecodeOptions& options,
         copyRows(0, oh);
     } else {
         std::vector<std::thread> threads;
+        struct ThreadJoinGuard {
+            std::vector<std::thread>& list;
+            ~ThreadJoinGuard() {
+                for (auto& t : list) {
+                    if (t.joinable()) t.join();
+                }
+            }
+        } joinGuard{threads};
         threads.reserve(static_cast<size_t>(copyWorkers - 1));
         const int rowsPer = (oh + copyWorkers - 1) / copyWorkers;
+        int fallbackStart = oh;
         for (int t = 1; t < copyWorkers; ++t) {
             const int ys = t * rowsPer;
             const int ye = std::min(oh, ys + rowsPer);
-            if (ys < ye) threads.emplace_back(copyRows, ys, ye);
+            if (ys < ye) {
+                try {
+                    threads.emplace_back(copyRows, ys, ye);
+                } catch (...) {
+                    fallbackStart = ys;
+                    break;
+                }
+            }
         }
         copyRows(0, std::min(oh, rowsPer));
-        for (auto& t : threads) t.join();
+        if (fallbackStart < oh) {
+            copyRows(fallbackStart, oh);
+        }
     }
     if (cancellationRequested(options)) return cancellationFailure();
     mCopy = phaseMs();

@@ -11,6 +11,7 @@ package com.spectrafilm.app
 
 import android.annotation.SuppressLint
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -23,6 +24,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 
 /**
@@ -200,6 +202,26 @@ class SpektraApplication : Application() {
         // Start the settings read now, in the background, so it has usually finished by the
         // time the activity asks (MAD audit fix 4). Building the store does not block.
         container.settings
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val shouldTrimLight = level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        val shouldTrimHeavy = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        if (!shouldTrimLight && !shouldTrimHeavy) return
+        com.spectrafilm.app.lightbox.LightboxThumbCache.clearAll()
+        if (shouldTrimHeavy) {
+            CustomPresetLutCache.clearMemoryCache()
+        }
+        container.processScope.launch(container.dispatchers.io) {
+            runCatching { releaseGpuAfterFullResRender("trimMemory:$level") }
+            if (shouldTrimHeavy) {
+                runCatching { SkinFields.releaseRuntime() }
+            }
+        }
     }
 }
 

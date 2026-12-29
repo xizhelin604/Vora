@@ -22,7 +22,9 @@ import com.spectrafilm.app.CreativeWhiteBalance
 import com.spectrafilm.app.Diag
 import com.spectrafilm.app.EXPORT_MAX_EDGE_PX
 import com.spectrafilm.app.EngineHolder
+import com.spectrafilm.app.ExportRuntimeState
 import com.spectrafilm.app.ExportSourceDegradedException
+import com.spectrafilm.app.ExportWorkRuntime
 import com.spectrafilm.app.FastSpatialFilmFx
 import com.spectrafilm.app.FilmStockBalance
 import com.spectrafilm.app.HALF_DECODE_EDGE_THRESHOLD
@@ -56,7 +58,9 @@ import com.spectrafilm.app.isSourceAuthorizationFailure
 import com.spectrafilm.app.lightbox.LightboxThumbCache
 import com.spectrafilm.app.readSourceCameraMetadata
 import com.spectrafilm.app.readSourceExif
+import com.spectrafilm.app.releaseGpuAfterFullResRender
 import com.spectrafilm.app.renderOriginalLinearBitmap
+import com.spectrafilm.app.retryOnceAfterMemoryReclaim
 import com.spectrafilm.app.scaleBitmapToLongEdge
 import com.spectrafilm.app.simResultToBitmapGraded
 import com.spectrafilm.app.writeExifToPath
@@ -73,6 +77,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -874,6 +879,13 @@ internal object CameraDevelopQueue {
             CaptureFilmRoll.updateById(app, job.id) { it.copy(stageText = label, progress = progress) }
         }
 
+        // Coordinate with ExportWorkRuntime so full-resolution camera develop and full-resolution
+        // export never run concurrently and blow past the shared native memory budget.
+        if (ExportWorkRuntime.state.value is ExportRuntimeState.Running) {
+            updateStage("等待导出完成...", 0.10f)
+            ExportWorkRuntime.state.first { it !is ExportRuntimeState.Running }
+        }
+
         // Step 1: Full-resolution decode into linear ProPhoto (LibRaw for RAW/DNG, platform for JPEG).
         updateStage(if (job.isRaw) "解码 RAW 底片..." else "解码照片底片...", 0.20f)
         val tDecode0 = System.nanoTime()
@@ -928,7 +940,9 @@ internal object CameraDevelopQueue {
         }
         val decodeMs = (System.nanoTime() - tDecode0) / 1_000_000L
 
-        decoded.image.use { linearImage ->
+        var linearImageRef: LinearImage? = decoded.image
+        try {
+            val linearImage = requireNotNull(linearImageRef)
             val tNorm0 = System.nanoTime()
             val finalState: ParamsState
             val autoWbTempStat: Float
@@ -1208,30 +1222,11 @@ internal object CameraDevelopQueue {
                 imageWidth = linearImage.width,
                 imageHeight = linearImage.height,
             )
-            val simResult = if (skipNeutralDevelop) null else {
-                EngineHolder.get(app).simulate(linearImage, effectiveSimParams, RenderKind.EXACT_RENDER)
-            }
+            var simResult: com.spectrafilm.engine.SimResult? = null
             var monoFastTiming: MonoFastTimingBreakdown? = null
-            val engineTimingRaw = when {
-                isOriginalCapture -> "original=direct"
-                negRoute == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY -> "negative_jpg=lut33_fused"
-                useMonoFastLut -> "mono=lut33_fused"
-                else -> SpektraEngine.lastStageTimings()
-            }
-            val engineTimingSummary = when {
-                isOriginalCapture -> "原图直出"
-                negRoute == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY -> "Negative 33³ LUT 融合调色"
-                useMonoFastLut -> "Mono 33³ LUT 银盐融合"
-                else -> summarizeEngineTimings(engineTimingRaw)
-            }
-            val simMs = (System.nanoTime() - tSim0) / 1_000_000L
-
-            // Step 4: Post-develop grade (Digital Grade Stage for Negative, 33^3 LUT fused silver
-            // for Mono, or Oklab skin-tone for color stocks) + bitmap pack + parallel WebP/JPEG.
-            updateStage(if (isOriginalCapture) "封装原图与缩略图..." else "精修调色与封装成片...", 0.90f)
-            val tEnc0 = System.nanoTime()
-            val configHash = runCatching { GrainThumbConfigHash.compute(finalState, job.rotationDegrees) }
-                .getOrDefault("")
+            val engineTimingRaw: String
+            val engineTimingSummary: String
+            val simMs: Long
             var renderedBitmap: Bitmap? = null
             var cachedThumbBitmap: Bitmap? = null
             var galleryPublishTemp: File? = null
@@ -1241,7 +1236,33 @@ internal object CameraDevelopQueue {
             val outHeight: Int
             var gradeAndPackMs = 0L
             var codecMs = 0L
+            val configHash = runCatching { GrainThumbConfigHash.compute(finalState, job.rotationDegrees) }
+                .getOrDefault("")
+            val tEnc0: Long
             try {
+                if (!skipNeutralDevelop) {
+                    simResult = retryOnceAfterMemoryReclaim("camera develop") {
+                        EngineHolder.get(app).simulate(linearImage, effectiveSimParams, RenderKind.EXACT_RENDER)
+                    }
+                }
+                engineTimingRaw = when {
+                    isOriginalCapture -> "original=direct"
+                    negRoute == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY -> "negative_jpg=lut33_fused"
+                    useMonoFastLut -> "mono=lut33_fused"
+                    else -> SpektraEngine.lastStageTimings()
+                }
+                engineTimingSummary = when {
+                    isOriginalCapture -> "原图直出"
+                    negRoute == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY -> "Negative 33³ LUT 融合调色"
+                    useMonoFastLut -> "Mono 33³ LUT 银盐融合"
+                    else -> summarizeEngineTimings(engineTimingRaw)
+                }
+                simMs = (System.nanoTime() - tSim0) / 1_000_000L
+
+                // Step 4: Post-develop grade (Digital Grade Stage for Negative, 33^3 LUT fused silver
+                // for Mono, or Oklab skin-tone for color stocks) + bitmap pack + parallel WebP/JPEG.
+                updateStage(if (isOriginalCapture) "封装原图与缩略图..." else "精修调色与封装成片...", 0.90f)
+                tEnc0 = System.nanoTime()
                 val tGrade0 = System.nanoTime()
                 val bmp = when {
                     isOriginalCapture -> renderOriginalLinearBitmap(
@@ -1261,8 +1282,13 @@ internal object CameraDevelopQueue {
                             config = RicohNegativePipeline.buildGradeConfig(finalState),
                             localAdjustments = finalState.localAdjustments,
                         )
-                    negRoute == NegativeRenderRoute.NEGATIVE_RAW_NEUTRAL_THEN_DIGITAL && simResult != null ->
-                        simResult.use { res ->
+                    negRoute == NegativeRenderRoute.NEGATIVE_RAW_NEUTRAL_THEN_DIGITAL && simResult != null -> {
+                        val activeRes = simResult
+                        simResult = null
+                        // Free full-res linear source before grading so source + simResult + bitmap do not peak together.
+                        linearImageRef?.close()
+                        linearImageRef = null
+                        activeRes.use { res ->
                             RicohNegativePipeline.gradeSimResultToBitmap(
                                 res = res,
                                 cctfEncoded = finalState.savingCctfEncoding,
@@ -1270,6 +1296,7 @@ internal object CameraDevelopQueue {
                                 localAdjustments = finalState.localAdjustments,
                             )
                         }
+                    }
                     useMonoFastLut ->
                         MonoFastPipeline.renderToBitmap(
                             engine = EngineHolder.get(app),
@@ -1281,19 +1308,28 @@ internal object CameraDevelopQueue {
                             localAdjustments = finalState.localAdjustments,
                             onTiming = { monoFastTiming = it },
                         )
-                    else -> requireNotNull(simResult).use { res ->
-                        simResultToBitmapGraded(
-                            res = res,
-                            cctfEncoded = finalState.savingCctfEncoding,
-                            saturation = finalState.saturation,
-                            vibrance = finalState.vibrance,
-                            gamutCompress = finalState.gamutCompress,
-                            localAdjustments = finalState.localAdjustments,
-                            skinTone = finalState.skinTone,
-                            vignette = finalState.vignette,
-                        )
+                    else -> {
+                        val activeRes = requireNotNull(simResult)
+                        simResult = null
+                        linearImageRef?.close()
+                        linearImageRef = null
+                        activeRes.use { res ->
+                            simResultToBitmapGraded(
+                                res = res,
+                                cctfEncoded = finalState.savingCctfEncoding,
+                                saturation = finalState.saturation,
+                                vibrance = finalState.vibrance,
+                                gamutCompress = finalState.gamutCompress,
+                                localAdjustments = finalState.localAdjustments,
+                                skinTone = finalState.skinTone,
+                                vignette = finalState.vignette,
+                            )
+                        }
                     }
                 }
+                // Release decoded full-res linear buffer before Step 4 WebP/JPEG encoding.
+                linearImageRef?.close()
+                linearImageRef = null
                 gradeAndPackMs = (System.nanoTime() - tGrade0) / 1_000_000L
                 renderedBitmap = bmp
                 outWidth = bmp.width
@@ -1307,54 +1343,61 @@ internal object CameraDevelopQueue {
                 // Save bounded 1600px lossy WebP (q82) preview cache + 512px WebP (q82) thumbnail
                 // in parallel. When auto-publish to gallery is enabled, stage a short-lived
                 // full-res JPEG in cacheDir that is deleted immediately after MediaStore commit.
-                coroutineScope {
-                    val mainJob = async(dispatchers.io) {
-                        val previewBmp = scaleBitmapToLongEdge(bmp, StorageManager.RENDER_PREVIEW_LONG_EDGE_PX)
-                        try {
-                            StorageManager.writePreviewAtomically(renderFile, previewBmp)
-                        } finally {
-                            if (previewBmp !== bmp && !previewBmp.isRecycled) {
-                                previewBmp.recycle()
-                            }
-                        }
-                        // Remove legacy full-res .jpg cache for this id if migrating to .webp.
-                        runCatching { File(rendersDir, "${job.id}.jpg").takeIf { it.isFile }?.delete() }
-                    }
-                    val thumbJob = async(dispatchers.io) {
-                        val thumb = copyBitmapForThumb(bmp)
-                        if (thumb != null) {
-                            cachedThumbBitmap = thumb
-                            StorageManager.writePreviewAtomically(thumbFile, thumb)
-                            deleteObsoleteThumbs(app, job.id, thumbFile)
-                        }
-                    }
-                    val publishStageJob = if (job.publishToGallery) {
-                        async(dispatchers.io) {
-                            val stage = File.createTempFile(
-                                "spectrafilm-publish-",
-                                ".jpg.tmp",
-                                app.cacheDir,
-                            )
+                try {
+                    coroutineScope {
+                        val mainJob = async(dispatchers.io) {
+                            val previewBmp = scaleBitmapToLongEdge(bmp, StorageManager.RENDER_PREVIEW_LONG_EDGE_PX)
                             try {
-                                FileOutputStream(stage).use { fos ->
-                                    check(bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos)) {
-                                        "相册导出 JPEG 压缩失败"
-                                    }
-                                    fos.flush()
+                                StorageManager.writePreviewAtomically(renderFile, previewBmp)
+                            } finally {
+                                if (previewBmp !== bmp && !previewBmp.isRecycled) {
+                                    previewBmp.recycle()
                                 }
-                                galleryPublishTemp = stage
-                            } catch (t: Throwable) {
-                                runCatching { stage.delete() }
-                                throw t
+                            }
+                            // Remove legacy full-res .jpg cache for this id if migrating to .webp.
+                            runCatching { File(rendersDir, "${job.id}.jpg").takeIf { it.isFile }?.delete() }
+                        }
+                        val thumbJob = async(dispatchers.io) {
+                            val thumb = copyBitmapForThumb(bmp)
+                            if (thumb != null) {
+                                cachedThumbBitmap = thumb
+                                StorageManager.writePreviewAtomically(thumbFile, thumb)
+                                deleteObsoleteThumbs(app, job.id, thumbFile)
                             }
                         }
-                    } else null
-                    mainJob.await()
-                    thumbJob.await()
-                    publishStageJob?.await()
+                        val publishStageJob = if (job.publishToGallery) {
+                            async(dispatchers.io) {
+                                val stage = File.createTempFile(
+                                    "spectrafilm-publish-",
+                                    ".jpg.tmp",
+                                    app.cacheDir,
+                                )
+                                try {
+                                    FileOutputStream(stage).use { fos ->
+                                        check(bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos)) {
+                                            "相册导出 JPEG 压缩失败"
+                                        }
+                                        fos.flush()
+                                    }
+                                    galleryPublishTemp = stage
+                                } catch (t: Throwable) {
+                                    runCatching { stage.delete() }
+                                    throw t
+                                }
+                            }
+                        } else null
+                        mainJob.await()
+                        thumbJob.await()
+                        publishStageJob?.await()
+                    }
+                } catch (t: Throwable) {
+                    galleryPublishTemp?.let { runCatching { it.delete() } }
+                    galleryPublishTemp = null
+                    throw t
                 }
                 codecMs = (System.nanoTime() - tCodec0) / 1_000_000L
             } finally {
+                simResult?.close()
                 renderedBitmap?.let { if (!it.isRecycled) it.recycle() }
             }
             val encodeMs = (System.nanoTime() - tEnc0) / 1_000_000L
@@ -1461,6 +1504,9 @@ internal object CameraDevelopQueue {
                 }
                 StorageManager.enforcePreviewCacheBudgetThrottled(app)
             }
+        } finally {
+            linearImageRef?.close()
+            releaseGpuAfterFullResRender("camera develop")
         }
     }
 

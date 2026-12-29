@@ -66,6 +66,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -550,7 +551,8 @@ internal class GrainCameraController(
             throw e
         }
 
-        val device = withTimeout(6000L) { openDeferred.await() }
+        val device = withTimeoutOrNull(6000L) { openDeferred.await() }
+            ?: throw CameraHardwareErrorException(openId, CameraRetryPolicy.ERROR_CAMERA_DEVICE)
         if (!surface.isValid || handle.abandoned.get() || released.get() || !foregroundActive) {
             throw CancellationException("Camera surface or foreground changed before session configure")
         }
@@ -610,7 +612,8 @@ internal class GrainCameraController(
             throw IllegalStateException("相机会话 Surface 配置失败: ${e.message}", e)
         }
 
-        val session = withTimeout(6000L) { sessionDeferred.await() }
+        val session = withTimeoutOrNull(6000L) { sessionDeferred.await() }
+            ?: throw CameraHardwareErrorException(openId, CameraRetryPolicy.ERROR_CAMERA_DEVICE)
         handle.session = session
 
         synchronized(stateLock) {
@@ -1018,7 +1021,13 @@ internal class GrainCameraController(
             val lens = activeLens ?: return@withLock Result.failure(IllegalStateException("当前镜头未知"))
             val fallbackChars = activeCharacteristics
                 ?: return@withLock Result.failure(IllegalStateException("缺少镜头硬件参数"))
+            val handle = activeHandle
+                ?: return@withLock Result.failure(IllegalStateException("相机句柄未就绪"))
+            if (!handle.retainAux()) {
+                return@withLock Result.failure(IllegalStateException("图像接收器已关闭，请重试"))
+            }
             CaptureCallSnapshot(
+                handle = handle,
                 device = dev,
                 session = sess,
                 reader = reader,
@@ -1155,9 +1164,11 @@ internal class GrainCameraController(
                 return@withLock Result.failure(IllegalStateException("拍照参数无效，请重试", e))
             }
 
-            val image = withTimeout(8000L) { imgDeferred.await() }
+            val image = withTimeoutOrNull(8000L) { imgDeferred.await() }
+                ?: return@withLock Result.failure(IllegalStateException("拍照超时，请重试"))
             acquiredImage = image
-            val result = withTimeout(8000L) { resDeferred.await() }
+            val result = withTimeoutOrNull(8000L) { resDeferred.await() }
+                ?: return@withLock Result.failure(IllegalStateException("拍照超时，请重试"))
 
             val captureMs = (System.nanoTime() - captureStartNs) / 1_000_000L
             val nowMs = System.currentTimeMillis()
@@ -1327,6 +1338,8 @@ internal class GrainCameraController(
             Diag.w("VoraCamera capturePhoto failed: ${t.message}")
             Result.failure(t)
         } finally {
+            runCatching { acquiredImage?.close() }
+            snap.handle.releaseAux()
             synchronized(captureLock) {
                 if (pendingImage === imgDeferred) pendingImage = null
                 if (pendingResult === resDeferred) pendingResult = null
@@ -1464,6 +1477,7 @@ internal class GrainCameraController(
     )
 
     private data class CaptureCallSnapshot(
+        val handle: AndroidCameraHandle,
         val device: CameraDevice,
         val session: CameraCaptureSession,
         val reader: ImageReader,
@@ -1493,7 +1507,32 @@ internal class GrainCameraController(
         private val stopRepeatingCalled = AtomicBoolean(false)
         private val sessionClosed = AtomicBoolean(false)
         private val deviceClosed = AtomicBoolean(false)
-        private val auxClosed = AtomicBoolean(false)
+        private val auxLock = Any()
+        private var inFlightImages = 0
+        private var auxCloseRequested = false
+        private var auxClosed = false
+
+        fun retainAux(): Boolean = synchronized(auxLock) {
+            if (auxCloseRequested || auxClosed || imageReader == null) return@synchronized false
+            inFlightImages++
+            true
+        }
+
+        fun releaseAux() {
+            val toClose: ImageReader? = synchronized(auxLock) {
+                if (inFlightImages > 0) inFlightImages--
+                if (auxCloseRequested && inFlightImages == 0 && !auxClosed) {
+                    auxClosed = true
+                    imageReader.also { imageReader = null }
+                } else {
+                    null
+                }
+            }
+            if (toClose != null) {
+                runCatching { toClose.close() }
+                    .onFailure { Diag.w("VoraCamera deferred imageReader.close ignored ($cameraId): ${it.message}") }
+            }
+        }
 
         override fun stopRepeatingSafe() {
             if (!stopRepeatingCalled.compareAndSet(false, true)) return
@@ -1537,11 +1576,17 @@ internal class GrainCameraController(
         }
 
         override fun closeAuxSafe() {
-            if (!auxClosed.compareAndSet(false, true)) return
-            val r = imageReader
-            imageReader = null
-            if (r != null) {
-                runCatching { r.close() }
+            val toClose: ImageReader? = synchronized(auxLock) {
+                auxCloseRequested = true
+                if (inFlightImages == 0 && !auxClosed) {
+                    auxClosed = true
+                    imageReader.also { imageReader = null }
+                } else {
+                    null
+                }
+            }
+            if (toClose != null) {
+                runCatching { toClose.close() }
                     .onFailure { Diag.w("VoraCamera imageReader.close ignored ($cameraId): ${it.message}") }
             }
         }

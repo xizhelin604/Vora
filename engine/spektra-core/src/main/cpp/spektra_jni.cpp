@@ -2155,7 +2155,7 @@ JNI(jboolean, nativeApplyLut3dInPlace)(JNIEnv* env, jclass /*clazz*/,
                                        jint pixelCount, jfloatArray lutArr,
                                        jint lutSize) try {
     if (data == nullptr || lutArr == nullptr || pixelCount <= 0 || lutSize < 2 ||
-        byteOffset < 0 || (byteOffset % 4) != 0) {
+        lutSize > 129 || byteOffset < 0 || (byteOffset % 4) != 0) {
         return JNI_FALSE;
     }
     const std::size_t expectedLut =
@@ -2187,13 +2187,14 @@ JNI(jboolean, nativeApplyLut3dInPlace)(JNIEnv* env, jclass /*clazz*/,
     spk::parallel_for(0, static_cast<int>(pixelCount), [&](int lo, int hi) {
         for (int p = lo; p < hi; ++p) {
             float* px = ptr + static_cast<std::size_t>(p) * 3u;
-            float r = px[0]; r = r < 0.0f ? 0.0f : (r > 1.0f ? 1.0f : r); r *= maxF;
-            float g = px[1]; g = g < 0.0f ? 0.0f : (g > 1.0f ? 1.0f : g); g *= maxF;
-            float b = px[2]; b = b < 0.0f ? 0.0f : (b > 1.0f ? 1.0f : b); b *= maxF;
+            // NaN-safe clamp to [0, 1]: NaN compares false to > 0.0f and maps cleanly to 0.0f.
+            float r = px[0]; r = (r > 0.0f) ? (r < 1.0f ? r : 1.0f) : 0.0f; r *= maxF;
+            float g = px[1]; g = (g > 0.0f) ? (g < 1.0f ? g : 1.0f) : 0.0f; g *= maxF;
+            float b = px[2]; b = (b > 0.0f) ? (b < 1.0f ? b : 1.0f) : 0.0f; b *= maxF;
 
-            int r0 = static_cast<int>(r); if (r0 > lutMaxIdx) r0 = lutMaxIdx;
-            int g0 = static_cast<int>(g); if (g0 > lutMaxIdx) g0 = lutMaxIdx;
-            int b0 = static_cast<int>(b); if (b0 > lutMaxIdx) b0 = lutMaxIdx;
+            int r0 = static_cast<int>(r); if (r0 < 0) r0 = 0; else if (r0 > lutMaxIdx) r0 = lutMaxIdx;
+            int g0 = static_cast<int>(g); if (g0 < 0) g0 = 0; else if (g0 > lutMaxIdx) g0 = lutMaxIdx;
+            int b0 = static_cast<int>(b); if (b0 < 0) b0 = 0; else if (b0 > lutMaxIdx) b0 = lutMaxIdx;
             const float fr = r - static_cast<float>(r0);
             const float fg = g - static_cast<float>(g0);
             const float fb = b - static_cast<float>(b0);
