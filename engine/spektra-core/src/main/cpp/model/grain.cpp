@@ -226,7 +226,7 @@ void apply_grain_to_density(const float* density_cmy, int npix, int width,
     const StatsRng::Generator generator = grain.fast_sampler
                                              ? StatsRng::Generator::Fast
                                              : StatsRng::Generator::Exact;
-    if (!grain.active) {
+    if (!grain.active || grain.agx_particle_area_um2 <= 0.0) {
         if (out != density_cmy)
             std::copy(density_cmy, density_cmy + static_cast<size_t>(npix) * 3, out);
         return;
@@ -519,7 +519,14 @@ bool try_apply_grain_to_density_layers_fused(
     const float* density_curves_layers, int curve_points, bool positive_film,
     int npix, int width, int height, const double* density_max_layers,
     double pixel_size_um, const GrainParams& grain, float* out) {
-    if (!grain.allow_gpu_sampler || !gpu::available()) return false;
+    if (!grain.active || grain.agx_particle_area_um2 <= 0.0 ||
+        !grain.allow_gpu_sampler || !gpu::available()) return false;
+    const bool resident = gpu::frame_active(width, height);
+    if (resident && grain.blur >= 3.0) {
+        // GPU Gaussian blur is FIR-class (< 3.0 px); bail before modifying the
+        // resident plane so caller can cleanly read back and run CPU grain.
+        return false;
+    }
     const double micro_sigma = grain.micro_structure[1] * 0.001 / pixel_size_um;
     if (micro_sigma > 0.05) return false;
 
@@ -568,11 +575,29 @@ bool try_apply_grain_to_density_layers_fused(
 
     gpu::GrainSampleDiagnostics diag{};
     const bool ok = gpu::grain_layers_and_sample(
-        density_cmy, density_curves, density_curves_layers,
-        static_cast<uint32_t>(curve_points), positive_film, req, out, &diag);
+        resident ? nullptr : density_cmy, density_curves, density_curves_layers,
+        static_cast<uint32_t>(curve_points), positive_film, req,
+        resident ? nullptr : out, &diag);
     if (!ok || !diag.engaged) return false;
     stage_timing_note_gpu_grain(/*attempted=*/true, /*engaged=*/true, diag.reason,
                                 diag.gpu_ms, diag.slices);
+
+    if (resident) {
+        {
+            ScopedGrainPhase _p(GrainPhase::Final);
+            gpu::FilmingStageDiagnostics gd{};
+            if (!gpu::subtract_per_channel(nullptr, nullptr, width, height,
+                                           grain.density_min, &gd))
+                return false;
+        }
+        if (grain.blur > 0.0) {
+            ScopedGrainPhase _p(GrainPhase::Final);
+            const double sg[3] = {grain.blur, grain.blur, grain.blur};
+            if (!gpu::gaussian_blur_rgb_f32(nullptr, width, height, sg))
+                return false;
+        }
+        return true;
+    }
 
     {
         ScopedGrainPhase _p(GrainPhase::Final);

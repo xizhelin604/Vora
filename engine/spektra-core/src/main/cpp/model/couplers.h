@@ -109,6 +109,16 @@ void apply_density_correction_dir_couplers_spatial(
     const DirCouplersParams& params, bool positive_film,
     const float gamma_factor[3], double pixel_size_um, float* out);
 
+// Resident GPU DIR-coupler path (both pointwise and spatial diffusion).
+// Requires an active resident Vulkan frame whose front plane holds developed
+// density_cmy and whose aux plane holds log_raw. Returns true on success
+// (including no-op when inactive or zero matrix); false means caller must fall back.
+bool try_dir_couplers_resident(int w, int h, const float* log_exposure,
+                               const float* density_curves, int n,
+                               const DirCouplersParams& params,
+                               bool positive_film, const float gamma_factor[3],
+                               double pixel_size_um);
+
 }  // namespace spk
 
 #endif  // SPK_MODEL_COUPLERS_H

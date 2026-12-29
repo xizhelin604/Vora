@@ -19,9 +19,11 @@ import android.net.Uri
 import com.spectrafilm.app.AutoNormalizer
 import com.spectrafilm.app.ColorGrade
 import com.spectrafilm.app.CreativeWhiteBalance
+import com.spectrafilm.app.DevelopGpuSession
 import com.spectrafilm.app.Diag
 import com.spectrafilm.app.EXPORT_MAX_EDGE_PX
 import com.spectrafilm.app.EngineHolder
+import com.spectrafilm.app.ExifInjectingJpegOutputStream
 import com.spectrafilm.app.ExportRuntimeState
 import com.spectrafilm.app.ExportSourceDegradedException
 import com.spectrafilm.app.ExportWorkRuntime
@@ -53,6 +55,7 @@ import com.spectrafilm.app.SourceKind
 import com.spectrafilm.app.SourceRotation
 import com.spectrafilm.app.StorageManager
 import com.spectrafilm.app.appContainer
+import com.spectrafilm.app.buildExifApp1Segment
 import com.spectrafilm.app.decodeSourceRequest
 import com.spectrafilm.app.isSourceAuthorizationFailure
 import com.spectrafilm.app.lightbox.LightboxThumbCache
@@ -83,8 +86,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
@@ -164,18 +169,20 @@ internal object CameraDevelopQueue {
             }
             if (engine != null && gpuWarmed.compareAndSet(false, true)) {
                 runCatching {
-                    MonoFastPipeline.prewarmDefaultMonoLuts(engine)
-                    val w = 64
-                    val h = 64
-                    val buf = ByteBuffer.allocateDirect(w * h * 3 * 4).order(ByteOrder.nativeOrder())
-                    val fb = buf.asFloatBuffer()
-                    for (i in 0 until w * h * 3) fb.put(0.184f)
-                    buf.rewind()
-                    val tiny = LinearImage(buf, w, h, "ProPhoto RGB")
-                    val warmParams = GrainDefaultLook.createParamsState()
-                        .toParams(useSpectralLutFallback = true)
-                    engine.simulate(tiny, warmParams, RenderKind.EXACT_RENDER).close()
-                    Diag.i("CameraDevelopQueue GPU pipelines & self-checks pre-warmed")
+                    DevelopGpuSession.withGpuThread {
+                        MonoFastPipeline.prewarmDefaultMonoLuts(engine)
+                        val w = 64
+                        val h = 64
+                        val buf = ByteBuffer.allocateDirect(w * h * 3 * 4).order(ByteOrder.nativeOrder())
+                        val fb = buf.asFloatBuffer()
+                        for (i in 0 until w * h * 3) fb.put(0.184f)
+                        buf.rewind()
+                        val tiny = LinearImage(buf, w, h, "ProPhoto RGB")
+                        val warmParams = GrainDefaultLook.createParamsState()
+                            .toParams(useSpectralLutFallback = true)
+                        engine.simulate(tiny, warmParams, RenderKind.EXACT_RENDER).close()
+                        Diag.i("CameraDevelopQueue GPU pipelines & self-checks pre-warmed on session thread")
+                    }
                 }.onFailure {
                     Diag.w("CameraDevelopQueue GPU pre-warm failed: ${it.message}")
                 }
@@ -1256,6 +1263,7 @@ internal object CameraDevelopQueue {
             var renderedBitmap: Bitmap? = null
             var cachedThumbBitmap: Bitmap? = null
             var galleryPublishTemp: File? = null
+            var galleryPublishExifInjected = false
             val renderFile: File
             val thumbFile: File
             val outWidth: Int
@@ -1267,15 +1275,21 @@ internal object CameraDevelopQueue {
             val tEnc0: Long
             try {
                 if (!skipNeutralDevelop) {
-                    simResult = retryOnceAfterMemoryReclaim("camera develop") {
-                        EngineHolder.get(app).simulate(linearImage, effectiveSimParams, RenderKind.EXACT_RENDER)
+                    val simPair = DevelopGpuSession.withGpuThread {
+                        val res = retryOnceAfterMemoryReclaim("camera develop") {
+                            EngineHolder.get(app).simulate(linearImage, effectiveSimParams, RenderKind.EXACT_RENDER)
+                        }
+                        res to SpektraEngine.lastStageTimings()
                     }
-                }
-                engineTimingRaw = when {
-                    isOriginalCapture -> "original=direct"
-                    negRoute == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY -> "negative_jpg=lut33_fused"
-                    useMonoFastLut -> "mono=lut33_fused"
-                    else -> SpektraEngine.lastStageTimings()
+                    simResult = simPair.first
+                    engineTimingRaw = simPair.second
+                } else {
+                    engineTimingRaw = when {
+                        isOriginalCapture -> "original=direct"
+                        negRoute == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY -> "negative_jpg=lut33_fused"
+                        useMonoFastLut -> "mono=lut33_fused"
+                        else -> ""
+                    }
                 }
                 engineTimingSummary = when {
                     isOriginalCapture -> "原图直出"
@@ -1371,30 +1385,11 @@ internal object CameraDevelopQueue {
                 thumbFile = thumbFileFor(app, job.id, configHash)
 
                 // Save bounded 1600px lossy WebP (q82) preview cache + 512px WebP (q82) thumbnail
-                // in parallel. When auto-publish to gallery is enabled, stage a short-lived
-                // full-res JPEG in cacheDir that is deleted immediately after MediaStore commit.
+                // (derived from the single 1600px downscale rather than scanning full-res pixels
+                // twice) in parallel with single-pass EXIF-injected JPEG staging when auto-publish
+                // to gallery is enabled.
                 try {
                     coroutineScope {
-                        val mainJob = async(dispatchers.io) {
-                            val previewBmp = scaleBitmapToLongEdge(bmp, StorageManager.RENDER_PREVIEW_LONG_EDGE_PX)
-                            try {
-                                StorageManager.writePreviewAtomically(renderFile, previewBmp)
-                            } finally {
-                                if (previewBmp !== bmp && !previewBmp.isRecycled) {
-                                    previewBmp.recycle()
-                                }
-                            }
-                            // Remove legacy full-res .jpg cache for this id if migrating to .webp.
-                            runCatching { File(rendersDir, "${job.id}.jpg").takeIf { it.isFile }?.delete() }
-                        }
-                        val thumbJob = async(dispatchers.io) {
-                            val thumb = copyBitmapForThumb(bmp)
-                            if (thumb != null) {
-                                cachedThumbBitmap = thumb
-                                StorageManager.writePreviewAtomically(thumbFile, thumb)
-                                deleteObsoleteThumbs(app, job.id, thumbFile)
-                            }
-                        }
                         val publishStageJob = if (job.publishToGallery) {
                             async(dispatchers.io) {
                                 val stage = File.createTempFile(
@@ -1403,12 +1398,35 @@ internal object CameraDevelopQueue {
                                     app.cacheDir,
                                 )
                                 try {
+                                    val exifApp1 = runCatching {
+                                        val sourceExif = readSourceExif(
+                                            ctx = app,
+                                            sourceUri = job.contentUri,
+                                            keepGps = false,
+                                            sidecarMetadata = resolvedSourceMeta.takeUnless { it.isEmpty },
+                                            overrideOpticalTags = !job.isExternalImport && !resolvedSourceMeta.isEmpty,
+                                        )
+                                        buildExifApp1Segment(
+                                            cacheDir = app.cacheDir,
+                                            source = sourceExif,
+                                            outW = outWidth,
+                                            outH = outHeight,
+                                            outputColorSpace = OutputExifColorSpace.SRGB,
+                                        )
+                                    }.getOrNull()
                                     FileOutputStream(stage).use { fos ->
-                                        check(bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos)) {
+                                        val bos = BufferedOutputStream(fos, 64 * 1024)
+                                        val compressOut: OutputStream = if (exifApp1 != null) {
+                                            ExifInjectingJpegOutputStream(bos, exifApp1)
+                                        } else {
+                                            bos
+                                        }
+                                        check(bmp.compress(Bitmap.CompressFormat.JPEG, 92, compressOut)) {
                                             "相册导出 JPEG 压缩失败"
                                         }
-                                        fos.flush()
+                                        compressOut.flush()
                                     }
+                                    galleryPublishExifInjected = exifApp1 != null
                                     galleryPublishTemp = stage
                                 } catch (t: Throwable) {
                                     runCatching { stage.delete() }
@@ -1416,8 +1434,33 @@ internal object CameraDevelopQueue {
                                 }
                             }
                         } else null
-                        mainJob.await()
-                        thumbJob.await()
+                        val previewAndThumbJob = async(dispatchers.io) {
+                            val previewBmp = scaleBitmapToLongEdge(bmp, StorageManager.RENDER_PREVIEW_LONG_EDGE_PX)
+                            try {
+                                coroutineScope {
+                                    val mainJob = async(dispatchers.io) {
+                                        StorageManager.writePreviewAtomically(renderFile, previewBmp)
+                                        // Remove legacy full-res .jpg cache for this id if migrating to .webp.
+                                        runCatching { File(rendersDir, "${job.id}.jpg").takeIf { it.isFile }?.delete() }
+                                    }
+                                    val thumbJob = async(dispatchers.io) {
+                                        val thumb = copyBitmapForThumb(previewBmp)
+                                        if (thumb != null) {
+                                            cachedThumbBitmap = thumb
+                                            StorageManager.writePreviewAtomically(thumbFile, thumb)
+                                            deleteObsoleteThumbs(app, job.id, thumbFile)
+                                        }
+                                    }
+                                    mainJob.await()
+                                    thumbJob.await()
+                                }
+                            } finally {
+                                if (previewBmp !== bmp && !previewBmp.isRecycled) {
+                                    previewBmp.recycle()
+                                }
+                            }
+                        }
+                        previewAndThumbJob.await()
                         publishStageJob?.await()
                     }
                 } catch (t: Throwable) {
@@ -1509,26 +1552,29 @@ internal object CameraDevelopQueue {
             // Publish EXIF-tagged full-res JPEG to MediaStore (deleting its temp stage immediately)
             // and enforce the global 300 MiB preview cache LRU budget off the critical path.
             val publishStage = galleryPublishTemp
+            val exifAlreadyInjected = galleryPublishExifInjected
             app.appContainer.processScope.launch(dispatchers.io) {
                 if (job.publishToGallery && publishStage != null) {
                     try {
-                        runCatching {
-                            val sourceExif = readSourceExif(
-                                ctx = app,
-                                sourceUri = job.contentUri,
-                                keepGps = false,
-                                sidecarMetadata = resolvedSourceMeta.takeUnless { it.isEmpty },
-                                overrideOpticalTags = !job.isExternalImport && !resolvedSourceMeta.isEmpty,
-                            )
-                            writeExifToPath(
-                                publishStage.absolutePath,
-                                sourceExif,
-                                outWidth,
-                                outHeight,
-                                OutputExifColorSpace.SRGB,
-                            )
-                        }.onFailure {
-                            Diag.w("CameraDevelopQueue EXIF write failed: ${it.message}")
+                        if (!exifAlreadyInjected) {
+                            runCatching {
+                                val sourceExif = readSourceExif(
+                                    ctx = app,
+                                    sourceUri = job.contentUri,
+                                    keepGps = false,
+                                    sidecarMetadata = resolvedSourceMeta.takeUnless { it.isEmpty },
+                                    overrideOpticalTags = !job.isExternalImport && !resolvedSourceMeta.isEmpty,
+                                )
+                                writeExifToPath(
+                                    publishStage.absolutePath,
+                                    sourceExif,
+                                    outWidth,
+                                    outHeight,
+                                    OutputExifColorSpace.SRGB,
+                                )
+                            }.onFailure {
+                                Diag.w("CameraDevelopQueue EXIF write failed: ${it.message}")
+                            }
                         }
                         val published = runCatching {
                             publishJpegFileToGallery(app, publishStage, "${job.id}.jpg")
@@ -1546,7 +1592,7 @@ internal object CameraDevelopQueue {
             }
         } finally {
             linearImageRef?.close()
-            releaseGpuAfterFullResRender("camera develop")
+            DevelopGpuSession.trimBuffersAfterRender("camera develop")
         }
     }
 
@@ -1557,10 +1603,12 @@ internal object CameraDevelopQueue {
             "preprocess" to "测光",
             "filming_expose" to "曝光",
             "halation" to "红晕",
+            "exposure_log10" to "对数",
             "develop" to "显影",
             "dir_couplers" to "耦合",
             "grain" to "颗粒",
             "print_expose" to "印相",
+            "print_develop" to "印相显影",
             "scan" to "扫描",
         )
         val map = LinkedHashMap<String, String>()
@@ -1568,12 +1616,18 @@ internal object CameraDevelopQueue {
             val eq = tok.indexOf('=')
             if (eq > 0) map[tok.substring(0, eq)] = tok.substring(eq + 1)
         }
-        val parts = ArrayList<String>(10)
+        val parts = ArrayList<String>(12)
         for ((k, label) in stageKeys) {
             val v = map[k]?.toDoubleOrNull() ?: continue
             if (v >= 5.0) parts.add("$label${v.toInt()}ms")
         }
-        val gpuFlags = ArrayList<String>(3)
+        val gpuFlags = ArrayList<String>(4)
+        map["gpu_resident"]?.let { v ->
+            val st = v.substringBefore('/')
+            val why = v.substringAfter('/', "").substringBefore('/')
+            val note = if (why.isNotEmpty() && why != "none" && why != "-") "($why)" else ""
+            gpuFlags.add("res:$st$note")
+        }
         map["gpu_halation"]?.let { v ->
             val st = v.substringBefore('/')
             val why = v.substringAfter('/', "").substringBefore('/')

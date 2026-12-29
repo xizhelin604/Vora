@@ -221,9 +221,9 @@ class SpektraApplication : Application() {
         if (shouldTrimHeavy) {
             CustomPresetLutCache.clearMemoryCache()
         }
-        container.processScope.launch(container.dispatchers.io) {
-            runCatching { releaseGpuAfterFullResRender("trimMemory:$level") }
-            if (shouldTrimHeavy) {
+        DevelopGpuSession.onTrimMemory(level)
+        if (shouldTrimHeavy) {
+            container.processScope.launch(container.dispatchers.io) {
                 runCatching { SkinFields.releaseRuntime() }
             }
         }

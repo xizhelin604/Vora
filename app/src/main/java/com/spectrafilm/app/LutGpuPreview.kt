@@ -250,6 +250,9 @@ private class LutRenderer(private val onUnavailable: () -> Unit) : GLSurfaceView
     private var viewH = 0
     private var haveProxy = false
     private var haveLut = false
+    private var uploadedProxy: ProxySnapshot? = null
+    private var uploadedLut: CubeLut? = null
+    private var lutUploadBuffer: FloatBuffer? = null
 
     fun submit(proxy: LinearImage, lut: CubeLut, exposureGain: Float) {
         // Snapshot synchronously while the caller still owns a valid LinearImage
@@ -278,6 +281,8 @@ private class LutRenderer(private val onUnavailable: () -> Unit) : GLSurfaceView
         // pending slot from the last submission so onDrawFrame re-uploads.
         haveProxy = false
         haveLut = false
+        uploadedProxy = null
+        uploadedLut = null
         pendingSubmission.restoreIfEmpty(lastSubmission)
         program = buildProgram(VERT, FRAG)
         if (program == 0) {
@@ -300,8 +305,14 @@ private class LutRenderer(private val onUnavailable: () -> Unit) : GLSurfaceView
 
     override fun onDrawFrame(gl: GL10?) {
         pendingSubmission.take()?.let { submission ->
-            uploadProxy(submission.proxy)
-            uploadLut(submission.lut)
+            if (!haveProxy || uploadedProxy !== submission.proxy) {
+                uploadProxy(submission.proxy)
+                uploadedProxy = submission.proxy
+            }
+            if (!haveLut || uploadedLut !== submission.lut) {
+                uploadLut(submission.lut)
+                uploadedLut = submission.lut
+            }
             gain = submission.exposureGain
         }
 
@@ -362,8 +373,14 @@ private class LutRenderer(private val onUnavailable: () -> Unit) : GLSurfaceView
         // map LUT axes to (width=B, height=G, depth=R) and sample tex(b,g,r) below —
         // keeping the engine's ordering without a CPU re-shuffle.
         val n = lut.size
-        val fb: FloatBuffer = ByteBuffer.allocateDirect(lut.rgb.size * 4)
-            .order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val existing = lutUploadBuffer
+        val fb: FloatBuffer = if (existing != null && existing.capacity() >= lut.rgb.size) {
+            existing.clear()
+            existing
+        } else {
+            ByteBuffer.allocateDirect(lut.rgb.size * 4)
+                .order(ByteOrder.nativeOrder()).asFloatBuffer().also { lutUploadBuffer = it }
+        }
         fb.put(lut.rgb); fb.position(0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTex)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)

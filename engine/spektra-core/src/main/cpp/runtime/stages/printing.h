@@ -50,6 +50,16 @@ void print_develop(const Profile& print_profile, const PrintingParams& params,
                    const float* log_raw_print, int npix,
                    float* density_cmy_out);
 
+// Fused resident GPU printing (enlarger 81-band integral + midgray/preflash/
+// print_exposure tail + paper density curve interpolation via printing.comp).
+// Consumes film_density_cmy on the resident front plane and leaves
+// print_density_cmy on the new front plane. Returns false without corrupting
+// state if ineligible or GPU fails (caller reads back and runs CPU printing).
+bool try_print_expose_and_develop_resident(const Profile& film,
+                                           const Profile& print_profile,
+                                           const PrintingParams& params,
+                                           int width, int height);
+
 // _film_cmy_to_print_log_raw for a SINGLE film CMY density triple (printing.py:
 // _film_cmy_to_print_log_raw): the spectral integral of the film transmittance
 // against the enlarger filtered illuminant + print sensitivity, times the midgray

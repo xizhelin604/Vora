@@ -632,6 +632,30 @@ struct SrcDate {
     }
 };
 
+// Returns true only when apply_halation_um / gpu_halation_pass would actually
+// modify `raw` (matches model/diffusion.cpp::apply_halation_um's exact active
+// checks). Short-circuiting no-op halation lets expose_impl stay on the fused
+// pointwise path (no 288 MB f64 raw buffer, no GPU round-trip).
+inline bool halation_has_effect(const HalationParams& h, double pixel_size_um) {
+    if (!h.active || pixel_size_um <= 0.0) return false;
+    if (h.scatter_amount > 0.0 && h.scatter_spatial_scale > 0.0) {
+        for (int c = 0; c < 3; ++c) {
+            if (h.scatter_core_um[c] > 0.0 || h.scatter_tail_um[c] > 0.0) return true;
+        }
+    }
+    if (h.halation_n_bounces >= 1 && h.halation_amount > 0.0 &&
+        h.halation_spatial_scale > 0.0) {
+        bool any_strength = false;
+        bool any_sigma = false;
+        for (int c = 0; c < 3; ++c) {
+            if (h.halation_strength[c] > 0.0) any_strength = true;
+            if (h.halation_first_sigma_um[c] > 0.0) any_sigma = true;
+        }
+        if (any_strength && any_sigma) return true;
+    }
+    return false;
+}
+
 template <typename Src>
 void expose_impl(const Src& src, int width, int height,
                  const FilmingParams& params, const NdArray& tc_lut,
@@ -654,12 +678,14 @@ void expose_impl(const Src& src, int width, int height,
     // byte-identical; and no full-resolution float64 `raw` exists at all
     // (~288 MB at 12 MP, EXPORT_FASTPATH item 4). Any active effect takes the
     // materialized path below, unchanged.
+    const bool halation_effective =
+        halation_has_effect(params.halation, params.pixel_size_um);
     const bool pointwise_fused =
         !(params.halation.boost_ev > 0.0) &&        // apply_highlight_boost gate
         !params.diffusion_filter.active &&           // diffusion filter gate
         !(params.lens_blur_um > 0.0 && params.pixel_size_um > 0.0 &&
           params.lens_blur_um / params.pixel_size_um > 0.0) &&  // lens blur gate
-        !params.halation.active &&                   // halation gate
+        !halation_effective &&                       // halation gate (skip when strength/amount=0)
         params.bw_exposure_correction == 1.0;        // b/w correction gate
     // GPU EXPOSE (#218). Tried first in both branches; on refusal nothing has
     // been written and the CPU loop below runs over the same memory. The latch
@@ -832,7 +858,7 @@ void expose_impl(const Src& src, int width, int height,
     // apply_halation_um on `raw`). Self-gated on halation.active (set by
     // digest_halation_params only when the spatial digest is on and the preset is
     // known), so the spatial-OFF goldens still skip it.
-    if (params.halation.active) {
+    if (halation_effective) {
         ScopedStage _t(STG_HALATION);
         // Fast GPU export (#206): the same scatter + halation model on the
         // GPU (gpu/halation_scatter.comp, adapted from spektrafilm OFX, f32).
@@ -862,6 +888,7 @@ void expose_impl(const Src& src, int width, int height,
     // log_raw = log10(fmax(raw, 0) + 1e-10). Element-wise -> deterministic
     // parallel chunks (byte-identical to the serial loop for any thread count).
     {
+        ScopedStage _t(STG_EXPOSURE_LOG10);
         gpu::FilmingStageDiagnostics gd{};
         if (gpu_expose_ok &&
             gpu::exposure_log10(raw, log_raw_out, width, height, &gd)) {
@@ -869,13 +896,13 @@ void expose_impl(const Src& src, int width, int height,
             return;
         }
         note_gpu_filming("log10", gd);
+        parallel_for(0, npix * 3, [&](int lo, int hi) {
+            for (int i = lo; i < hi; ++i) {
+                double lr = std::log10(std::fmax(raw[i], 0.0) + 1e-10);
+                log_raw_out[i] = static_cast<float>(lr);
+            }
+        });
     }
-    parallel_for(0, npix * 3, [&](int lo, int hi) {
-        for (int i = lo; i < hi; ++i) {
-            double lr = std::log10(std::fmax(raw[i], 0.0) + 1e-10);
-            log_raw_out[i] = static_cast<float>(lr);
-        }
-    });
 }
 
 // Composes the opt-in pre-tc stages around `src`: scene latitude first (it
@@ -989,7 +1016,7 @@ void develop(const float* log_raw, int width, int height, const Profile& film,
     // digest_grain_params when grain_active && stochastic effects are on). The
     // model operates on the post-coupler density_cmy, mirroring emulsion.py::
     // develop, which calls apply_grain after apply_density_correction_dir_couplers.
-    if (params.grain.active) {
+    if (params.grain.active && params.grain.agx_particle_area_um2 > 0.0) {
         ScopedStage _t(STG_GRAIN);
         stage_timing_note_grain_sampler(params.grain.fast_sampler);
         GrainParams grain = params.grain;
@@ -1064,6 +1091,291 @@ void develop(const float* log_raw, int width, int height, const Profile& film,
                                    params.pixel_size_um, grain, density_cmy_out);
         }
     }
+}
+
+bool expose_resident(int width, int height, double gpu_gain,
+                     const FilmingParams& params, const NdArray& tc_lut) {
+    if (!params.allow_gpu_filming || !gpu::frame_active(width, height)) return false;
+    if (params.halation.boost_max_out != nullptr ||
+        params.diffusion_filter.active ||
+        params.scene_latitude.engaged() ||
+        params.date_stamp.engaged() ||
+        params.bw_exposure_correction != 1.0) {
+        return false;
+    }
+    if (tc_lut.shape.size() != 3 || tc_lut.shape[0] < 2 ||
+        tc_lut.shape[0] != tc_lut.shape[1] || tc_lut.shape[2] != 3) {
+        return false;
+    }
+
+    const uint32_t npix = static_cast<uint32_t>(width) * static_cast<uint32_t>(height);
+    const double exp_mult = std::pow(2.0, params.exposure_compensation_ev);
+    const bool has_boost = params.halation.boost_ev > 0.0;
+    const bool has_lens_blur = params.lens_blur_um > 0.0 && params.pixel_size_um > 0.0 &&
+                               (params.lens_blur_um / params.pixel_size_um) > 0.0;
+    const bool has_halation = halation_has_effect(params.halation, params.pixel_size_um);
+    if (has_halation && !params.allow_gpu_halation) return false;
+    if (has_lens_blur && (params.lens_blur_um / params.pixel_size_um) >= 3.0) return false;
+
+    const bool pointwise_fused = !has_boost && !has_lens_blur && !has_halation;
+    if (pointwise_fused) {
+        ScopedStage _t(STG_FILMING_EXPOSE);
+        // Non-null sentinel tells resident filming_expose to set FLAG_LOG10.
+        static float kLog10Sentinel = 0.0f;
+        gpu::FilmingStageDiagnostics gd{};
+        const bool ok = gpu::filming_expose(
+            nullptr, nullptr, gpu_gain, npix, width, height, tc_lut.data.data(),
+            static_cast<uint32_t>(tc_lut.shape[0]), exp_mult,
+            nullptr, &kLog10Sentinel, &gd);
+        note_gpu_filming("expose_resident_fused", gd);
+        return ok;
+    }
+
+    {
+        ScopedStage _t(STG_FILMING_EXPOSE);
+        gpu::FilmingStageDiagnostics gd{};
+        const bool ok = gpu::filming_expose(
+            nullptr, nullptr, gpu_gain, npix, width, height, tc_lut.data.data(),
+            static_cast<uint32_t>(tc_lut.shape[0]), exp_mult,
+            nullptr, nullptr, &gd);
+        note_gpu_filming("expose_resident", gd);
+        if (!ok) return false;
+    }
+
+    if (has_boost) {
+        ScopedStage _t(STG_HIGHLIGHT_BOOST);
+        gpu::FilmingStageDiagnostics gd{};
+        if (!gpu::highlight_boost(nullptr, width, height, params.halation.boost_ev,
+                                  params.halation.boost_range,
+                                  params.halation.protect_ev, &gd)) {
+            if (std::strcmp(gd.reason, "inactive") != 0) return false;
+        }
+    }
+
+    if (has_lens_blur) {
+        ScopedStage _t(STG_LENS_BLUR);
+        const double sigma = params.lens_blur_um / params.pixel_size_um;
+        const double sg[3] = {sigma, sigma, sigma};
+        if (!gpu::gaussian_blur_rgb(nullptr, width, height, sg)) return false;
+    }
+
+    if (has_halation) {
+        ScopedStage _t(STG_HALATION);
+        gpu::HalationScatterRequest request{};
+        request.width = width;
+        request.height = height;
+        request.pixel_size_um = params.pixel_size_um;
+        request.scatter_amount = params.halation.scatter_amount;
+        request.scatter_spatial_scale = params.halation.scatter_spatial_scale;
+        request.halation_amount = params.halation.halation_amount;
+        request.halation_spatial_scale = params.halation.halation_spatial_scale;
+        request.halation_n_bounces = params.halation.halation_n_bounces;
+        request.halation_bounce_decay = params.halation.halation_bounce_decay;
+        request.halation_renormalize = params.halation.halation_renormalize;
+        for (int c = 0; c < 3; ++c) {
+            request.scatter_core_um[c] = params.halation.scatter_core_um[c];
+            request.scatter_tail_um[c] = params.halation.scatter_tail_um[c];
+            request.scatter_tail_weight[c] = params.halation.scatter_tail_weight[c];
+            request.halation_strength[c] = params.halation.halation_strength[c];
+            request.halation_first_sigma_um[c] = params.halation.halation_first_sigma_um[c];
+        }
+        gpu::HalationScatterDiagnostics diagnostics{};
+        const bool ok = gpu::halation_scatter(request, nullptr, &diagnostics);
+        stage_timing_note_gpu_halation(diagnostics.attempted, diagnostics.engaged,
+                                       diagnostics.reason, diagnostics.bands,
+                                       diagnostics.dispatches, diagnostics.upload_ms,
+                                       diagnostics.gpu_ms, diagnostics.readback_ms);
+        if (!ok) return false;
+        if (diagnostics.engaged) {
+            g_gpu_halation_frames.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
+    {
+        ScopedStage _t(STG_EXPOSURE_LOG10);
+        gpu::FilmingStageDiagnostics gd{};
+        const bool ok = gpu::exposure_log10(nullptr, nullptr, width, height, &gd);
+        note_gpu_filming("log10_resident", gd);
+        if (!ok) return false;
+    }
+    return true;
+}
+
+void apply_grain_post_develop(int width, int height, const Profile& film,
+                              const FilmingParams& params,
+                              float* density_cmy_out) {
+    if (!(params.grain.active && params.grain.agx_particle_area_um2 > 0.0)) return;
+    const int n = film.n_density_pts;
+    const int npix = width * height;
+    std::vector<float> ndc(static_cast<size_t>(n) * 3);
+    normalize_density_curves(film.density_curves.data(), n, ndc.data());
+
+    ScopedStage _t(STG_GRAIN);
+    stage_timing_note_grain_sampler(params.grain.fast_sampler);
+    GrainParams grain = params.grain;
+    const bool have_layers =
+        static_cast<int>(film.density_curves_layers.size()) == n * 9;
+    if (grain.sublayers_active && have_layers) {
+        double density_max_layers[9];
+        for (int sl = 0; sl < 3; ++sl) {
+            for (int c = 0; c < 3; ++c) {
+                double mx = -1.0;
+                bool any = false;
+                for (int k = 0; k < n; ++k) {
+                    float v = film.density_curves_layers[
+                        static_cast<size_t>(k) * 9 + sl * 3 + c];
+                    if (std::isnan(v)) continue;
+                    if (!any || v > mx) { mx = v; any = true; }
+                }
+                density_max_layers[sl * 3 + c] = any ? mx : 2.2;
+            }
+        }
+        const bool fused_done =
+            params.allow_gpu_filming && grain.allow_gpu_sampler &&
+            try_apply_grain_to_density_layers_fused(
+                density_cmy_out, ndc.data(), film.density_curves_layers.data(),
+                n, film.is_positive(), npix, width, height,
+                density_max_layers, params.pixel_size_um, grain,
+                density_cmy_out);
+        if (!fused_done) {
+            std::unique_ptr<float[]> layers;
+            {
+                ScopedGrainPhase _p(GrainPhase::Layers);
+                layers.reset(new float[static_cast<size_t>(npix) * 9]);
+                gpu::FilmingStageDiagnostics gd{};
+                const bool on_gpu =
+                    params.allow_gpu_filming &&
+                    gpu::grain_layers(density_cmy_out, static_cast<uint32_t>(npix),
+                                      width, height, ndc.data(),
+                                      film.density_curves_layers.data(),
+                                      static_cast<uint32_t>(n), film.is_positive(),
+                                      layers.get(), &gd);
+                note_gpu_filming("grain_layers", gd);
+                if (!on_gpu)
+                    interp_density_cmy_layers(density_cmy_out, npix, ndc.data(),
+                                              film.density_curves_layers.data(), n,
+                                              film.is_positive(), layers.get());
+            }
+            apply_grain_to_density_layers(layers.get(), npix, width, height,
+                                          density_max_layers, params.pixel_size_um,
+                                          grain, density_cmy_out, &layers);
+        }
+    } else {
+        for (int c = 0; c < 3; ++c) {
+            double mx = -1.0;
+            bool any = false;
+            for (int k = 0; k < n; ++k) {
+                float v = ndc[static_cast<size_t>(k) * 3 + c];
+                if (std::isnan(v)) continue;
+                if (!any || v > mx) { mx = v; any = true; }
+            }
+            grain.density_max_curves[c] = any ? mx : 2.2;
+        }
+        apply_grain_to_density(density_cmy_out, npix, width, height,
+                               params.pixel_size_um, grain, density_cmy_out);
+    }
+}
+
+bool develop_resident(int width, int height, const Profile& film,
+                      const FilmingParams& params, bool* out_grain_pending) {
+    if (out_grain_pending) *out_grain_pending = false;
+    const int n = film.n_density_pts;
+    if (!params.allow_gpu_filming || n < 2 || !gpu::frame_active(width, height))
+        return false;
+    const int npix = width * height;
+
+    std::vector<float> ndc(static_cast<size_t>(n) * 3);
+    normalize_density_curves(film.density_curves.data(), n, ndc.data());
+    const float* g = params.density_curve_gamma;
+    std::vector<float> xp(static_cast<size_t>(n) * 3);
+    for (int k = 0; k < n; ++k) {
+        for (int c = 0; c < 3; ++c) {
+            const float ax = (g[c] != 0.0f) ? (film.log_exposure[k] / g[c])
+                                            : film.log_exposure[k];
+            const float cv = ndc[static_cast<size_t>(k) * 3 + c];
+            if (!std::isfinite(ax) || !std::isfinite(cv)) return false;
+            xp[static_cast<size_t>(k) * 3 + c] = ax;
+        }
+    }
+    for (int k = 1; k < n; ++k) {
+        for (int c = 0; c < 3; ++c) {
+            if (!(xp[static_cast<size_t>(k - 1) * 3 + c] <
+                  xp[static_cast<size_t>(k) * 3 + c]))
+                return false;
+        }
+    }
+
+    // Check whether DIR couplers will actually run so we only snapshot log_raw
+    // into device-local aux when needed.
+    bool need_dir = false;
+    if (params.dir_couplers.active) {
+        double M[9];
+        compute_dir_couplers_matrix(params.dir_couplers, M);
+        for (int i = 0; i < 9; ++i) {
+            if (M[i] != 0.0) { need_dir = true; break; }
+        }
+    }
+
+    if (need_dir) {
+        if (!gpu::frame_snapshot_to_aux()) return false;
+    }
+
+    {
+        ScopedStage _t(STG_DEVELOP);
+        gpu::FilmingStageDiagnostics gd{};
+        const bool ok = gpu::filming_develop(
+            nullptr, static_cast<uint32_t>(npix), width, height,
+            xp.data(), ndc.data(), static_cast<uint32_t>(n), nullptr, &gd);
+        note_gpu_filming("develop_resident", gd);
+        if (!ok) {
+            gpu::frame_release_aux();
+            return false;
+        }
+    }
+
+    if (need_dir) {
+        ScopedStage _t(STG_DIR_COUPLERS);
+        const bool ok = try_dir_couplers_resident(
+            width, height, film.log_exposure.data(), ndc.data(), n,
+            params.dir_couplers, film.is_positive(),
+            params.density_curve_gamma, params.pixel_size_um);
+        gpu::frame_release_aux();
+        if (!ok) return false;
+    }
+
+    if (params.grain.active && params.grain.agx_particle_area_um2 > 0.0) {
+        const bool have_layers =
+            static_cast<int>(film.density_curves_layers.size()) == n * 9;
+        bool grain_done = false;
+        if (params.grain.sublayers_active && have_layers && params.grain.allow_gpu_sampler) {
+            ScopedStage _t(STG_GRAIN);
+            stage_timing_note_grain_sampler(params.grain.fast_sampler);
+            double density_max_layers[9];
+            for (int sl = 0; sl < 3; ++sl) {
+                for (int c = 0; c < 3; ++c) {
+                    double mx = -1.0;
+                    bool any = false;
+                    for (int k = 0; k < n; ++k) {
+                        float v = film.density_curves_layers[
+                            static_cast<size_t>(k) * 9 + sl * 3 + c];
+                        if (std::isnan(v)) continue;
+                        if (!any || v > mx) { mx = v; any = true; }
+                    }
+                    density_max_layers[sl * 3 + c] = any ? mx : 2.2;
+                }
+            }
+            grain_done = try_apply_grain_to_density_layers_fused(
+                nullptr, ndc.data(), film.density_curves_layers.data(),
+                n, film.is_positive(), npix, width, height,
+                density_max_layers, params.pixel_size_um, params.grain,
+                nullptr);
+        }
+        if (!grain_done) {
+            if (out_grain_pending) *out_grain_pending = true;
+            else return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace spk

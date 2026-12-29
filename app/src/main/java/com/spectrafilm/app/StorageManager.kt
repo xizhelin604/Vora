@@ -25,6 +25,7 @@ import com.spectrafilm.app.lightbox.LightboxThumbCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
@@ -135,17 +136,19 @@ internal object StorageManager {
         val tmp = File(target.parentFile, "${target.name}.${System.nanoTime()}.tmp")
         try {
             FileOutputStream(tmp).use { fos ->
-                check(bitmap.compress(preferredPreviewCompressFormat(), quality.coerceIn(70, 90), fos)) {
+                val bos = BufferedOutputStream(fos, 32 * 1024)
+                check(bitmap.compress(preferredPreviewCompressFormat(), quality.coerceIn(70, 90), bos)) {
                     "预览图 WebP 压缩失败"
                 }
-                fos.flush()
+                bos.flush()
             }
             if (!tmp.renameTo(target)) {
                 FileOutputStream(target).use { fos ->
-                    check(bitmap.compress(preferredPreviewCompressFormat(), quality.coerceIn(70, 90), fos)) {
+                    val bos = BufferedOutputStream(fos, 32 * 1024)
+                    check(bitmap.compress(preferredPreviewCompressFormat(), quality.coerceIn(70, 90), bos)) {
                         "预览图 WebP 写入失败"
                     }
-                    fos.flush()
+                    bos.flush()
                 }
             }
         } finally {

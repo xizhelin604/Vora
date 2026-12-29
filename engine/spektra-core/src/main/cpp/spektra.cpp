@@ -218,6 +218,9 @@ struct spk_engine {
     // it. Cache allocations also reserve the process MemoryDomain::Cache budget.
     std::mutex cache_mutex;
     std::map<std::string, spk::Profile> profile_cache;   // id -> parsed Profile
+    bool neutral_filters_loaded = false;
+    bool neutral_filters_available = false;
+    std::string neutral_filters_json;
     spk::TcLutCache tc_lut_cache;
 
     // FILM-DENSITY (film_density_cmy) memo, one slot PER ROUTE (PERF). Unlike
@@ -1802,12 +1805,12 @@ const char* pointwise_route_ineligibility(
     const spk::Profile& paper, const spk::NdArray& tc_lut,
     const spk::FilmingParams& fparams,
     const spk::PrintingParams& pparams,
-    const spk::ScanningParams& sparams, spk::FloatBuffer* final_rgb,
+    const spk::ScanningParams& sparams, bool has_final_output,
     std::vector<float>* tap_log_raw,
     std::vector<float>* tap_film_density_cmy,
     std::vector<float>* tap_print_density_cmy, int npix) noexcept {
     if (p->allow_gpu_scan == 0) return "not_requested";
-    if (!final_rgb) return "no_final_output";
+    if (!has_final_output) return "no_final_output";
     if (tap_log_raw || tap_film_density_cmy || tap_print_density_cmy)
         return "debug_tap";
     if (npix <= 0 || static_cast<uint64_t>(npix) > UINT32_MAX)
@@ -2106,6 +2109,50 @@ void note_pointwise_self_test(
 
 // Run the scan_film pipeline, producing display RGB plus the intermediate taps.
 // `tap_*` pointers, when non-null, receive the corresponding intermediate.
+struct ResidentFrameGuard {
+    bool armed = false;
+    ~ResidentFrameGuard() {
+        if (armed) spk::gpu::frame_discard();
+    }
+    void release() noexcept { armed = false; }
+    void discard() noexcept {
+        if (armed) {
+            spk::gpu::frame_discard();
+            armed = false;
+        }
+    }
+};
+
+struct MallocFreeDeleter {
+    void operator()(float* p) const noexcept { std::free(p); }
+};
+using MallocFloatPtr = std::unique_ptr<float, MallocFreeDeleter>;
+
+inline float* prepare_final_output(spk::FloatBuffer* final_rgb,
+                                   float** out_malloc_rgb,
+                                   size_t out_elems,
+                                   MallocFloatPtr* owned_malloc) {
+    if (out_malloc_rgb != nullptr) {
+        float* raw = static_cast<float*>(std::malloc(out_elems * sizeof(float)));
+        if (!raw) throw std::bad_alloc();
+        owned_malloc->reset(raw);
+        return raw;
+    }
+    final_rgb->resize(out_elems);
+    return final_rgb->data();
+}
+
+inline void apply_tone_curve_in_place(const spk::ToneCurveSet& tc,
+                                      float* rgb, int npix) {
+    if (!tc.active || !rgb || npix <= 0) return;
+    spk::parallel_for(0, npix, [&](int lo, int hi) {
+        for (int p = lo; p < hi; ++p) {
+            float* px = rgb + static_cast<size_t>(p) * 3u;
+            for (int c = 0; c < 3; ++c) px[c] = tc.apply(c, px[c]);
+        }
+    });
+}
+
 spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params* p,
                          spk::FloatBuffer* final_rgb,
                          std::vector<float>* tap_log_raw,
@@ -2113,7 +2160,8 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
                          int* out_w = nullptr, int* out_h = nullptr,
                          spk_cancel_check cancel = nullptr,
                          void* cancel_user_data = nullptr,
-                         const BandFrame* band = nullptr) try {
+                         const BandFrame* band = nullptr,
+                         float** out_malloc_rgb = nullptr) try {
     if (!eng || !p || !valid_preprocess_geometry(in, p)) {
         return SPK_ERR_BAD_ARGS;
     }
@@ -2382,7 +2430,114 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
     }
     if (cancellation_requested(cancel, cancel_user_data)) return SPK_ERR_CANCELLED;
 
-    if (!scan_film_cache_hit) {
+    const bool has_final_output = (final_rgb != nullptr) || (out_malloc_rgb != nullptr);
+    bool resident_density_ready = false;
+    bool resident_grain_pending = false;
+
+    // Resident GPU scan_film pipeline: single upload -> expose -> halation ->
+    // log10 -> develop -> DIR couplers -> grain -> scan -> single readback.
+    // Skips intermediate CPU FloatBuffer allocations on the hot one-shot path.
+    const bool want_resident_scan =
+        fast_gpu_route && !scan_film_cache_hit && band == nullptr &&
+        !scan_tap_bypass && !use_scan_film_cache && has_final_output &&
+        spk::gpu::available();
+
+    spk::ScanningParams sparams;
+    sparams.scan_film = true;
+    if (band) sparams.glare_seed = static_cast<uint64_t>(band->index);
+    sparams.allow_gpu = (p->allow_gpu_scan != 0);
+    sparams.fast_sampler = (p->gpu_export != 0 && p->allow_gpu_scan != 0);
+    sparams.output_color_space = p->output_color_space;
+    sparams.output_cctf_encoding = (p->output_cctf_encoding != 0);
+    sparams.output_gamut_compress =
+        static_cast<spk::OutputGamutCompress>(p->output_gamut_compress);
+    sparams.unsharp_sigma = p->scanner_unsharp[0];
+    sparams.unsharp_amount = p->scanner_unsharp[1];
+    sparams.lens_blur = static_cast<double>(p->scanner_lens_blur);
+    if (p->use_scanner_lut != 0) {
+        sparams.use_lut = true;
+        sparams.lut_resolution = p->lut_resolution;
+        sparams.lut_cache = &eng->lut_cache;
+    }
+    sparams.tone_curve = build_tone_curve_set(p);
+    if (bw_corr.active) {
+        sparams.bw_xyz_correction = true;
+        sparams.bw_xyz_m = bw_corr.m;
+        sparams.bw_xyz_q = bw_corr.q;
+    }
+
+    if (want_resident_scan) {
+        ResidentFrameGuard guard;
+        spk::gpu::FrameDiagnostics f_open{};
+        const bool opened = pin.direct
+                                ? spk::gpu::frame_open_f32(in->data, width, height, &f_open)
+                                : spk::gpu::frame_open(pin.rgb.data(), width, height, &f_open);
+        if (!opened) {
+            spk::stage_timing_note_gpu_resident(true, false, f_open.reason);
+        } else {
+            guard.armed = true;
+            const double gain = pin.direct ? pin.gain : 1.0;
+            bool ok = spk::expose_resident(width, height, gain, fparams, tc_lut);
+            if (cancellation_requested(cancel, cancel_user_data)) return SPK_ERR_CANCELLED;
+            if (ok) {
+                ok = spk::develop_resident(width, height, film, fparams,
+                                           &resident_grain_pending);
+            }
+            if (cancellation_requested(cancel, cancel_user_data)) return SPK_ERR_CANCELLED;
+            if (ok) {
+                { std::vector<double>().swap(pin.rgb); }
+                if (!resident_grain_pending &&
+                    spk::try_scan_resident(film, sparams, width, height)) {
+                    if (cancellation_requested(cancel, cancel_user_data))
+                        return SPK_ERR_CANCELLED;
+                    MallocFloatPtr owned_out;
+                    float* out_ptr = prepare_final_output(final_rgb, out_malloc_rgb,
+                                                          out_elems, &owned_out);
+                    spk::gpu::FrameDiagnostics f_close{};
+                    if (spk::gpu::frame_close_f32(out_ptr, &f_close)) {
+                        guard.release();
+                        apply_tone_curve_in_place(sparams.tone_curve, out_ptr, npix);
+                        spk::stage_timing_note_gpu_resident(true, true, "full",
+                                                            f_open.ms, f_close.ms);
+                        if (cancellation_requested(cancel, cancel_user_data)) {
+                            if (final_rgb) final_rgb->clear();
+                            return SPK_ERR_CANCELLED;
+                        }
+                        if (out_malloc_rgb) *out_malloc_rgb = owned_out.release();
+                        return SPK_OK;
+                    }
+                    guard.release();
+                    if (final_rgb) final_rgb->clear();
+                    return SPK_ERR_INTERNAL;
+                }
+                // Develop+DIR succeeded on GPU, but grain or scan needs CPU tail:
+                // read back density_cmy once and continue without redoing filming.
+                density_cmy.resize(out_elems);
+                spk::gpu::FrameDiagnostics f_close{};
+                if (spk::gpu::frame_close_f32(density_cmy.data(), &f_close)) {
+                    guard.release();
+                    spk::stage_timing_note_gpu_resident(
+                        true, true,
+                        resident_grain_pending ? "partial-grain-cpu" : "partial-scan-cpu",
+                        f_open.ms, f_close.ms);
+                    if (resident_grain_pending) {
+                        spk::apply_grain_post_develop(width, height, film, fparams,
+                                                      density_cmy.data());
+                    }
+                    resident_density_ready = true;
+                } else {
+                    guard.release();
+                    density_cmy.clear();
+                    spk::stage_timing_note_gpu_resident(true, false, f_close.reason, f_open.ms);
+                }
+            } else {
+                guard.discard();
+                spk::stage_timing_note_gpu_resident(true, false, "stage-fallback", f_open.ms);
+            }
+        }
+    }
+
+    if (!scan_film_cache_hit && !resident_density_ready) {
         spk::FloatBuffer log_raw(out_elems);
         if (pin.direct) {
             spk::expose_f32_gain(in->data, pin.gain, width, height, fparams,
@@ -2422,57 +2577,17 @@ spk_status run_scan_film(spk_engine* eng, const spk_image* in, const spk_params*
     }
     if (tap_density_cmy) tap_density_cmy->assign(density_cmy.begin(), density_cmy.end());
 
-    if (!final_rgb) return SPK_OK;  // caller only wanted an earlier tap
+    if (!has_final_output) return SPK_OK;  // caller only wanted an earlier tap
     if (cancellation_requested(cancel, cancel_user_data)) return SPK_ERR_CANCELLED;
 
-    // 6) scan(): density_cmy -> display RGB (output_color_space, CCTF per params).
-    spk::ScanningParams sparams;
-    sparams.scan_film = true;
-    if (band) sparams.glare_seed = static_cast<uint64_t>(band->index);
-    // GPU preview fast-path (#146): set only when spk_simulate_preview latched
-    // allow_gpu_scan; scan() re-gates on frame eligibility + the self-check.
-    sparams.allow_gpu = (p->allow_gpu_scan != 0);
-    sparams.fast_sampler = (p->gpu_export != 0 && p->allow_gpu_scan != 0);
-    sparams.output_color_space = p->output_color_space;
-    sparams.output_cctf_encoding = (p->output_cctf_encoding != 0);
-    // OPT-IN output gamut compression (scan_film route). Default kLegacyClip (0) keeps
-    // scan()'s existing final clip, so the default goldens stay byte-identical; the
-    // knee stays at the ScanningParams oracle production default (0,1,6).
-    sparams.output_gamut_compress =
-        static_cast<spk::OutputGamutCompress>(p->output_gamut_compress);
-    // scanner.unsharp_mask = (sigma, amount) + scanner lens_blur (pixels). Each
-    // self-gates inside scan() (sigma > 0, amount > 0, blur > 0), exactly the
-    // oracle's gates; the deactivate_spatial_effects debug switch is expressed by
-    // passing zeros. Threaded unconditionally so the scanner sharpening no longer
-    // rides on halation_active.
-    sparams.unsharp_sigma = p->scanner_unsharp[0];
-    sparams.unsharp_amount = p->scanner_unsharp[1];
-    sparams.lens_blur = static_cast<double>(p->scanner_lens_blur);
-    // OPT-IN scanner 3D-LUT acceleration (settings.use_scanner_lut, default 0).
-    // When off (the default + parity-gate path) scan() never constructs the LUT and
-    // is byte-identical to the direct spectral evaluation. When on, scan() routes
-    // density_cmy -> log_xyz through the PCHIP 3D LUT at settings.lut_resolution
-    // (clamped), mirroring scanning.py::_density_to_rgb(use_lut=use_scanner_lut).
-    if (p->use_scanner_lut != 0) {
-        sparams.use_lut = true;
-        sparams.lut_resolution = p->lut_resolution;
-        sparams.lut_cache = &eng->lut_cache;  // memo the build (PERF, byte-identical)
-    }
-    sparams.tone_curve = build_tone_curve_set(p);
-    // Scanner BLACK/WHITE XYZ correction (scan_film route): apply the shared affine
-    // (m, q) per pixel in scan(). Inactive (strict no-op) for negative film.
-    if (bw_corr.active) {
-        sparams.bw_xyz_correction = true;
-        sparams.bw_xyz_m = bw_corr.m;
-        sparams.bw_xyz_q = bw_corr.q;
-    }
-
-    final_rgb->resize(static_cast<size_t>(npix) * 3);
-    spk::scan(film, sparams, density_cmy.data(), width, height, final_rgb->data());
+    MallocFloatPtr owned_out;
+    float* out_ptr = prepare_final_output(final_rgb, out_malloc_rgb, out_elems, &owned_out);
+    spk::scan(film, sparams, density_cmy.data(), width, height, out_ptr);
     if (cancellation_requested(cancel, cancel_user_data)) {
-        final_rgb->clear();
+        if (final_rgb) final_rgb->clear();
         return SPK_ERR_CANCELLED;
     }
+    if (out_malloc_rgb) *out_malloc_rgb = owned_out.release();
     return SPK_OK;
 } catch (const std::bad_alloc&) {
     if (final_rgb) final_rgb->clear();
@@ -2497,7 +2612,8 @@ spk_status run_print(spk_engine* eng, const spk_image* in, const spk_params* p,
                      int* out_w = nullptr, int* out_h = nullptr,
                      spk_cancel_check cancel = nullptr,
                      void* cancel_user_data = nullptr,
-                     const BandFrame* band = nullptr) try {
+                     const BandFrame* band = nullptr,
+                     float** out_malloc_rgb = nullptr) try {
     if (!eng || !p || !valid_preprocess_geometry(in, p)) {
         return SPK_ERR_BAD_ARGS;
     }
@@ -2593,12 +2709,29 @@ spk_status run_print(spk_engine* eng, const spk_image* in, const spk_params* p,
         // then resolve from the in-memory bytes. A missing/unreadable asset yields
         // defaults {0,0,0}, mirroring the Python FileNotFoundError branch.
         spk::ScopedStage _t(spk::STG_PRINT_DIGEST);
-        std::vector<char> nf;
-        if (spk_read_asset(eng, kNeutralFiltersRel, nf,
-                           spk::json::kMaxInputBytes)) {
+        std::string cached_nf;
+        bool has_nf = false;
+        {
+            std::lock_guard<std::mutex> g(eng->cache_mutex);
+            if (!eng->neutral_filters_loaded) {
+                std::vector<char> nf;
+                if (spk_read_asset(eng, kNeutralFiltersRel, nf,
+                                   spk::json::kMaxInputBytes)) {
+                    eng->neutral_filters_json.assign(nf.data(), nf.size());
+                    eng->neutral_filters_available = true;
+                } else {
+                    eng->neutral_filters_json.clear();
+                    eng->neutral_filters_available = false;
+                }
+                eng->neutral_filters_loaded = true;
+            }
+            has_nf = eng->neutral_filters_available;
+            if (has_nf) cached_nf = eng->neutral_filters_json;
+        }
+        if (has_nf) {
             if (!pointwise_test_fault(6)) {
                 (void)spk::resolve_neutral_cc_string(
-                    std::string(nf.data(), nf.size()), print_stock, illuminant,
+                    cached_nf, print_stock, illuminant,
                     film_stock, neutral_cc);
             }
         } else {
@@ -2893,21 +3026,25 @@ spk_status run_print(spk_engine* eng, const spk_image* in, const spk_params* p,
         eng, p, print_stochastic, bw_corr);
     if (band) sparams.glare_seed = static_cast<uint64_t>(band->index);
 
+    const bool has_final_output = (final_rgb != nullptr) || (out_malloc_rgb != nullptr);
     const bool band_film_reuse =
         band && (band->film_in_rest != nullptr || band->film_store != nullptr);
     const char* pointwise_ineligible =
         band_film_reuse
             ? "band_film_reuse"
             : pointwise_route_ineligibility(
-                  p, film, prnt, tc_lut, fparams, pparams, sparams, final_rgb,
+                  p, film, prnt, tc_lut, fparams, pparams, sparams, has_final_output,
                   tap_log_raw, tap_film_density_cmy, tap_print_density_cmy, npix);
     if (pointwise_ineligible) {
         note_pointwise_diagnostics(p->allow_gpu_scan != 0, false,
                                    pointwise_ineligible);
     } else {
         // Any failure after full-chain eligibility disables both legacy partial
-        // GPU stages for this same CPU fallback frame.
+        // GPU stages for this same CPU fallback frame, EXCEPT request_too_large
+        // (e.g. 12.6MP 144MB > Mali 128MB maxStorageBufferRange), which falls
+        // cleanly into our chunked 7-stage resident GPU pipeline below.
         bool pointwise_failed = false;
+        bool pointwise_too_large = false;
         const char* preparation_failure = nullptr;
         if (pointwise_test_fault(2) ||
             cancellation_requested(cancel, cancel_user_data)) {
@@ -3157,6 +3294,10 @@ spk_status run_print(spk_engine* eng, const spk_image* in, const spk_params* p,
                     note_pointwise_diagnostics(true, true, nullptr,
                                                diagnostics);
                     pointwise_failed = true;
+                    if (diagnostics.fallback_reason ==
+                        spk::gpu::PointwiseFallbackReason::request_too_large) {
+                        pointwise_too_large = true;
+                    }
                 } else {
                     bool finite = true;
                     bool cancelled_after_dispatch = false;
@@ -3198,14 +3339,22 @@ spk_status run_print(spk_engine* eng, const spk_image* in, const spk_params* p,
                     } else {
                         note_pointwise_diagnostics(true, true, "none",
                                                    diagnostics);
-                        *final_rgb = std::move(scratch);
+                        if (out_malloc_rgb != nullptr) {
+                            MallocFloatPtr owned_out;
+                            float* dst = prepare_final_output(nullptr, out_malloc_rgb,
+                                                              scratch.size(), &owned_out);
+                            std::memcpy(dst, scratch.data(), scratch.size() * sizeof(float));
+                            *out_malloc_rgb = owned_out.release();
+                        } else {
+                            *final_rgb = std::move(scratch);
+                        }
                         return SPK_OK;
                     }
                 }
             }
           }
         }
-        if (pointwise_failed) {
+        if (pointwise_failed && !pointwise_too_large) {
             pparams.allow_gpu = false;
             sparams.allow_gpu = false;
         }
@@ -3264,6 +3413,111 @@ spk_status run_print(spk_engine* eng, const spk_image* in, const spk_params* p,
     }
     if (cancellation_requested(cancel, cancel_user_data)) return SPK_ERR_CANCELLED;
 
+    const bool pd_bypass = tap_bypass || (tap_print_density_cmy != nullptr) ||
+                           one_shot_render(p);
+    bool resident_film_ready = false;
+    bool resident_print_ready = false;
+    spk::FloatBuffer print_density_cmy;  // allocated only when CPU path needs it
+
+    // Full 7-stage resident Vulkan GPU pipeline (single upload -> expose ->
+    // halation -> log10 -> develop -> DIR couplers -> grain -> print -> scan
+    // -> single readback). Skips all 5 ~144MB CPU FloatBuffers when engaged!
+    const bool want_resident_print =
+        fast_gpu_route && pparams.allow_gpu && !film_cache_hit &&
+        band == nullptr && !tap_bypass && tap_print_density_cmy == nullptr &&
+        !use_film_cache && pd_bypass && has_final_output &&
+        spk::gpu::available();
+
+    if (want_resident_print) {
+        ResidentFrameGuard guard;
+        spk::gpu::FrameDiagnostics f_open{};
+        const bool opened = pin.direct
+                                ? spk::gpu::frame_open_f32(in->data, width, height, &f_open)
+                                : spk::gpu::frame_open(pin.rgb.data(), width, height, &f_open);
+        if (!opened) {
+            spk::stage_timing_note_gpu_resident(true, false, f_open.reason);
+        } else {
+            guard.armed = true;
+            const double gain = pin.direct ? pin.gain : 1.0;
+            bool ok = spk::expose_resident(width, height, gain, fparams, tc_lut);
+            if (cancellation_requested(cancel, cancel_user_data)) return SPK_ERR_CANCELLED;
+            bool grain_pending = false;
+            if (ok) {
+                ok = spk::develop_resident(width, height, film, fparams, &grain_pending);
+            }
+            if (cancellation_requested(cancel, cancel_user_data)) return SPK_ERR_CANCELLED;
+            if (ok) {
+                { std::vector<double>().swap(pin.rgb); }
+                if (!grain_pending &&
+                    spk::try_print_expose_and_develop_resident(film, prnt, pparams,
+                                                               width, height)) {
+                    if (cancellation_requested(cancel, cancel_user_data))
+                        return SPK_ERR_CANCELLED;
+                    if (spk::try_scan_resident(prnt, sparams, width, height)) {
+                        if (cancellation_requested(cancel, cancel_user_data))
+                            return SPK_ERR_CANCELLED;
+                        MallocFloatPtr owned_out;
+                        float* out_ptr = prepare_final_output(final_rgb, out_malloc_rgb,
+                                                              out_elems, &owned_out);
+                        spk::gpu::FrameDiagnostics f_close{};
+                        if (spk::gpu::frame_close_f32(out_ptr, &f_close)) {
+                            guard.release();
+                            apply_tone_curve_in_place(sparams.tone_curve, out_ptr, npix);
+                            spk::stage_timing_note_gpu_resident(true, true, "full",
+                                                                f_open.ms, f_close.ms);
+                            if (cancellation_requested(cancel, cancel_user_data)) {
+                                if (final_rgb) final_rgb->clear();
+                                return SPK_ERR_CANCELLED;
+                            }
+                            if (out_malloc_rgb) *out_malloc_rgb = owned_out.release();
+                            return SPK_OK;
+                        }
+                        guard.release();
+                        if (final_rgb) final_rgb->clear();
+                        return SPK_ERR_INTERNAL;
+                    }
+                    // Stages 1-6 finished on GPU; read back print_density_cmy once for CPU scan.
+                    print_density_cmy.resize(out_elems);
+                    spk::gpu::FrameDiagnostics f_close{};
+                    if (spk::gpu::frame_close_f32(print_density_cmy.data(), &f_close)) {
+                        guard.release();
+                        spk::stage_timing_note_gpu_resident(true, true, "partial-scan-cpu",
+                                                            f_open.ms, f_close.ms);
+                        resident_film_ready = true;
+                        resident_print_ready = true;
+                    } else {
+                        guard.release();
+                        print_density_cmy.clear();
+                        spk::stage_timing_note_gpu_resident(true, false, f_close.reason, f_open.ms);
+                    }
+                } else {
+                    // Stages 1-4 (or 1-5) finished on GPU; read back film_density_cmy once.
+                    film_density_cmy.resize(out_elems);
+                    spk::gpu::FrameDiagnostics f_close{};
+                    if (spk::gpu::frame_close_f32(film_density_cmy.data(), &f_close)) {
+                        guard.release();
+                        spk::stage_timing_note_gpu_resident(
+                            true, true,
+                            grain_pending ? "partial-grain-cpu" : "partial-print-cpu",
+                            f_open.ms, f_close.ms);
+                        if (grain_pending) {
+                            spk::apply_grain_post_develop(width, height, film, fparams,
+                                                          film_density_cmy.data());
+                        }
+                        resident_film_ready = true;
+                    } else {
+                        guard.release();
+                        film_density_cmy.clear();
+                        spk::stage_timing_note_gpu_resident(true, false, f_close.reason, f_open.ms);
+                    }
+                }
+            } else {
+                guard.discard();
+                spk::stage_timing_note_gpu_resident(true, false, "stage-fallback", f_open.ms);
+            }
+        }
+    }
+
     if (band && band->film_in_rest) {
         // Banded film-density reuse: an earlier pass already ran the film side.
         const size_t row_elems = static_cast<size_t>(width) * 3;
@@ -3277,7 +3531,7 @@ spk_status run_print(spk_engine* eng, const spk_image* in, const spk_params* p,
         std::memcpy(film_density_cmy.data() + top_elems, band->film_in_rest,
                     (out_elems - top_elems) * sizeof(float));
         { std::vector<double>().swap(pin.rgb); }
-    } else if (!film_cache_hit) {
+    } else if (!film_cache_hit && !resident_film_ready) {
         spk::FloatBuffer film_log_raw(out_elems);
         if (pin.direct) {
             spk::expose_f32_gain(in->data, pin.gain, width, height, fparams,
@@ -3338,16 +3592,11 @@ spk_status run_print(spk_engine* eng, const spk_image* in, const spk_params* p,
     //    compute_print_density_key). An output-only edit (scanner/output space/
     //    tone curve/glare) therefore reruns scan() alone. Debug-tap renders
     //    bypass, keeping the tap path byte-identical to a plain recompute.
-    spk::FloatBuffer print_density_cmy;  // allocated by the path that fills it
-    // Bypassed for tap renders AND for one-shot renders (disable_buffer_memos,
-    // EXPORT_FASTPATH item 2 — the key hashes the whole float32 film buffer).
-    const bool pd_bypass = tap_bypass || (tap_print_density_cmy != nullptr) ||
-                           one_shot_render(p);
-    bool pd_hit = false;
+    bool pd_hit = resident_print_ready;
     // Computed ONCE per render (item 2): was recomputed on the store leg of
     // every miss, hashing the full film_density_cmy buffer twice.
     uint64_t pd_key = 0;
-    if (!pd_bypass) {
+    if (!pd_bypass && !resident_print_ready) {
         pd_key = compute_print_density_key(
             film_density_cmy, width, height, p, resize_pixel_size_um);
         std::lock_guard<std::mutex> g(eng->film_cache_mutex);
@@ -3426,50 +3675,19 @@ spk_status run_print(spk_engine* eng, const spk_image* in, const spk_params* p,
         tap_print_density_cmy->assign(print_density_cmy.begin(), print_density_cmy.end());
     }
 
-    if (!final_rgb) return SPK_OK;  // caller only wanted an earlier tap
+    if (!has_final_output) return SPK_OK;  // caller only wanted an earlier tap
     if (cancellation_requested(cancel, cancel_user_data)) return SPK_ERR_CANCELLED;
 
     // 5) Scan the print (D50 viewing illuminant, print profile's dyes).
     // `sparams` was built before the resident route and is reused here.
-    // GPU preview fast-path (#146): set only when spk_simulate_preview latched
-    // allow_gpu_scan; scan() re-gates on frame eligibility + the self-check.
-    // Preserve the explicit false set after a failed full-chain attempt.
-    // OPT-IN output gamut compression (print route, same scan() position as scan_film).
-    // Default kLegacyClip (0) keeps the existing clip so print goldens stay byte-identical;
-    // the knee stays at the ScanningParams oracle production default (0,1,6).
-    // Viewing glare on the PRINT route (scanning.py applies glare = print_render.glare
-    // here, in XYZ space, before XYZ->RGB). It is STOCHASTIC (per-pixel lognormal via
-    // np.random.randn) so an active result is NOT bit-exact vs the oracle (exactly
-    // like grain). The oracle's digest_params sets print_render.glare.active = False
-    // under deactivate_stochastic_effects=True, i.e. glare is part of the STOCHASTIC
-    // branch — the same branch grain belongs to. The print parity goldens were
-    // generated with deactivate_stochastic_effects=True, so glare was OFF and the
-    // default native print output (glare off) stays bit-exact.
-    //
-    // We therefore gate native glare on the stochastic branch (proxied by
-    // grain_active, the engine's stochastic toggle, mirroring how the oracle ties
-    // both grain and glare to deactivate_stochastic_effects) AND print_glare_active.
-    // With the parity toggles (grain_active == 0) glare never runs. When a caller
-    // turns the stochastic branch on AND enables print glare, the effect is applied
-    // at the oracle position but held to a visual (not bit-exact) tolerance.
-    // Scanner lens blur + unsharp on the print route (scanning.py runs the same
-    // _apply_blur_and_unsharp on both routes). Each self-gates inside scan()
-    // (sigma > 0, amount > 0, blur > 0) exactly like the oracle; the
-    // deactivate_spatial_effects debug switch is expressed by passing zeros.
-    // OPT-IN scanner 3D-LUT acceleration on the print-scan route (same
-    // settings.use_scanner_lut gate; scan_film == false so scan() picks the print
-    // density-curve domain bounds). Default 0 => never constructed, print goldens
-    // stay bit-exact.
-    // Scanner BLACK/WHITE XYZ correction (print route): apply the shared affine
-    // (m, q) per pixel in scan(). Inactive (strict no-op) by default / when the
-    // print paper is not negative.
-    final_rgb->resize(static_cast<size_t>(npix) * 3);
-    spk::scan(prnt, sparams, print_density_cmy.data(), width, height,
-              final_rgb->data());
+    MallocFloatPtr owned_out;
+    float* out_ptr = prepare_final_output(final_rgb, out_malloc_rgb, out_elems, &owned_out);
+    spk::scan(prnt, sparams, print_density_cmy.data(), width, height, out_ptr);
     if (cancellation_requested(cancel, cancel_user_data)) {
-        final_rgb->clear();
+        if (final_rgb) final_rgb->clear();
         return SPK_ERR_CANCELLED;
     }
+    if (out_malloc_rgb) *out_malloc_rgb = owned_out.release();
     return SPK_OK;
 } catch (const std::bad_alloc&) {
     if (final_rgb) final_rgb->clear();
@@ -4651,23 +4869,30 @@ spk_status spk_simulate_cancellable(spk_engine* eng, const spk_image* in,
             "frame-wide effects (engine rescale)");
         return timing.finish(SPK_ERR_OOM);
     }
-    spk::FloatBuffer rgb;
+    float* direct_out_ptr = nullptr;
     spk_status st;
     int ow = in->width, oh = in->height;
     if (p->scan_film) {
-        st = run_scan_film(eng, in, p, &rgb, nullptr, nullptr, &ow, &oh,
-                           cancel, cancel_user_data);
+        st = run_scan_film(eng, in, p, nullptr, nullptr, nullptr, &ow, &oh,
+                           cancel, cancel_user_data, nullptr, &direct_out_ptr);
     } else {
         // Print (enlarger) route: filming -> printing -> scan(print).
-        st = run_print(eng, in, p, &rgb, nullptr, nullptr, nullptr, &ow, &oh,
-                       cancel, cancel_user_data);
+        st = run_print(eng, in, p, nullptr, nullptr, nullptr, nullptr, &ow, &oh,
+                       cancel, cancel_user_data, nullptr, &direct_out_ptr);
     }
-    if (st != SPK_OK) return timing.finish(st);
+    if (st != SPK_OK) {
+        if (direct_out_ptr) std::free(direct_out_ptr);
+        return timing.finish(st);
+    }
     if (cancellation_requested(cancel, cancel_user_data)) {
+        if (direct_out_ptr) std::free(direct_out_ptr);
         return timing.finish(SPK_ERR_CANCELLED);
     }
-    return timing.finish(fill_out_image(out, rgb, ow, oh,
-                                        static_cast<int>(p->output_color_space)));
+    out->data = direct_out_ptr;
+    out->width = ow;
+    out->height = oh;
+    out->color_space = static_cast<int>(p->output_color_space);
+    return timing.finish(SPK_OK);
 }
 
 spk_status spk_simulate_preview(spk_engine* eng, const spk_image* in,

@@ -23,12 +23,14 @@ import com.spectrafilm.engine.SimResult
 import com.spectrafilm.pngwriter.PngWriter
 import com.spectrafilm.tiffwriter.ExifColorSpace
 import com.spectrafilm.tiffwriter.TiffWriter
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -236,47 +238,85 @@ suspend fun saveToGallery(
     val writeExif = descriptor.metadata.copySourceExif
     val outW = bmp.width
     val outH = bmp.height
+    // For plain JPEG, build the tiny (~1-4 KB) EXIF APP1 segment via ExifInterface once and
+    // inject it inline during Bitmap.compress so we never rewrite the entire multi-MB JPEG on
+    // disk. Ultra HDR keeps the post-compress ExifInterface path so its MPF gainmap offsets
+    // remain untouched.
+    val inlineExifApp1 = if (writeExif && format == ExportFormat.JPEG) {
+        buildExifApp1Segment(
+            cacheDir = ctx.cacheDir,
+            source = sourceExif,
+            outW = outW,
+            outH = outH,
+            outputColorSpace = descriptor.metadata.exifColorSpace,
+        )
+    } else {
+        null
+    }
 
     // Encode completely into a unique app-private stage. This makes Bitmap.compress(false),
     // EXIF failure, ENOSPC and interruption fail before any public gallery item is visible.
     val stage = File.createTempFile("spectrafilm-export-", ".${format.ext}.part", ctx.cacheDir)
     try {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var stagedByteCount = 0L
         FileOutputStream(stage).use { fileOutput ->
+            val buffered = BufferedOutputStream(fileOutput, 64 * 1024)
             // Bitmap.compress is native, but it emits encoded chunks through this stream.
-            // Poll at that boundary so cancellation cannot leave a stale public item.
-            val output = object : OutputStream() {
+            // Poll at that boundary so cancellation cannot leave a stale public item, and
+            // hash the exact final bytes written to disk in a single pass.
+            val hashingSink = object : OutputStream() {
                 override fun write(value: Int) {
                     ensureExportActive()
-                    fileOutput.write(value)
+                    buffered.write(value)
+                    digest.update(value.toByte())
+                    stagedByteCount++
                 }
 
                 override fun write(buffer: ByteArray, offset: Int, length: Int) {
                     ensureExportActive()
-                    fileOutput.write(buffer, offset, length)
+                    buffered.write(buffer, offset, length)
+                    digest.update(buffer, offset, length)
+                    stagedByteCount += length
                     ensureExportActive()
                 }
 
-                override fun flush() = fileOutput.flush()
+                override fun flush() = buffered.flush()
             }
-            val compressed = bmp.compress(compress, quality, output)
+            val compressOutput: OutputStream = if (inlineExifApp1 != null) {
+                ExifInjectingJpegOutputStream(hashingSink, inlineExifApp1)
+            } else {
+                hashingSink
+            }
+            val compressed = bmp.compress(compress, quality, compressOutput)
             ensureExportActive()
             if (!compressed) {
                 error("Bitmap encoder returned false")
             }
-            output.flush()
+            compressOutput.flush()
             fileOutput.fd.sync()
             ensureExportActive()
         }
         ensureExportActive()
-        if (writeExif) writeExifToPath(
-            stage.absolutePath,
-            sourceExif,
-            outW,
-            outH,
-            descriptor.metadata.exifColorSpace,
-        )
-        ensureExportActive()
-        val artifact = EncodedArtifact.fromCompletedFile(stage, isCancelled = isCancelled)
+        val artifact = if (writeExif && inlineExifApp1 == null) {
+            writeExifToPath(
+                stage.absolutePath,
+                sourceExif,
+                outW,
+                outH,
+                descriptor.metadata.exifColorSpace,
+            )
+            ensureExportActive()
+            EncodedArtifact.fromCompletedFile(stage, isCancelled = isCancelled)
+        } else {
+            val actualLength = stage.length()
+            if (stagedByteCount <= 0L || actualLength != stagedByteCount) {
+                EncodedArtifact.fromCompletedFile(stage, isCancelled = isCancelled)
+            } else {
+                val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
+                EncodedArtifact(stage, stagedByteCount, shaHex)
+            }
+        }
         val published = publishStagedToGallery(
             ctx,
             artifact,

@@ -141,6 +141,28 @@ void develop(const float* log_raw, int width, int height, const Profile& film,
              const FilmingParams& params, float* density_cmy_out,
              FloatBuffer* release_log_raw = nullptr);
 
+// Resident GPU filming stages: operate directly on an open Vulkan resident
+// frame (frame_open_f32 / frame_open) with zero intermediate host transfers.
+// Return false on any refusal/failure so the caller can discard and fall back.
+bool expose_resident(int width, int height, double gpu_gain,
+                     const FilmingParams& params, const NdArray& tc_lut);
+
+// Runs develop + DIR couplers + (if eligible) grain on the resident frame.
+// If develop + DIR couplers succeed but grain must run on CPU (e.g. preview
+// latch off, non-sublayer stock, micro-structure active), sets
+// *out_grain_pending = true and returns true so the caller can read back
+// density_cmy once and invoke apply_grain_post_develop() without redoing
+// earlier stages.
+bool develop_resident(int width, int height, const Profile& film,
+                      const FilmingParams& params, bool* out_grain_pending);
+
+// Runs ONLY the grain step of develop() on an already-coupled CPU density_cmy
+// plane (used when develop_resident finished develop+couplers on GPU and
+// deferred CPU-only grain).
+void apply_grain_post_develop(int width, int height, const Profile& film,
+                              const FilmingParams& params,
+                              float* density_cmy_inout);
+
 }  // namespace spk
 
 #endif  // SPK_RUNTIME_STAGES_FILMING_H

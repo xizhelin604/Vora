@@ -990,4 +990,78 @@ void scan(const Profile& film, const ScanningParams& params,
     });
 }
 
+bool try_scan_resident(const Profile& film, const ScanningParams& params,
+                       int width, int height) {
+    const int S = film.n_samples;
+    if (!params.allow_gpu || S != kGpuNB || !gpu::frame_active(width, height))
+        return false;
+    const bool do_glare =
+        params.glare_active && !params.scan_film && params.glare_percent > 0.0f;
+    if (do_glare || params.bw_xyz_correction ||
+        params.output_color_space != SPK_CS_SRGB ||
+        params.output_gamut_compress != OutputGamutCompress::kLegacyClip) {
+        return false;
+    }
+    const bool do_lens_blur = params.lens_blur > 0.0;
+    const bool do_unsharp = params.unsharp_sigma > 0.0 && params.unsharp_amount > 0.0;
+    if (do_lens_blur && params.lens_blur >= 3.0) return false;
+    if (do_unsharp && params.unsharp_sigma >= 3.0) return false;
+
+    const ViewingIlluminant& viewing = film.resolved_viewing_illuminant
+        ? *film.resolved_viewing_illuminant
+        : require_viewing_illuminant(film.viewing_illuminant);
+    if (!gpu_scan_self_check(film, viewing)) return false;
+
+    GpuScanTables t;
+    if (!build_gpu_scan_tables(film, viewing, SPK_CS_SRGB, &t)) return false;
+
+    ScopedStage _t_scan(STG_SCAN);
+    if (!do_lens_blur && !do_unsharp && params.output_cctf_encoding) {
+        gpu::FilmingStageDiagnostics gd{};
+        if (!gpu::scan_spectral_resident(width, height, t.dye.data(), t.icmf.data(),
+                                         t.m_engine, /*linear=*/false, &gd))
+            return false;
+        g_gpu_scan_frames.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
+
+    // Resident spatial/linear path: linear spectral scan -> optional lens blur
+    // -> optional unsharp mask -> CAT02 + sRGB CCTF encode + clip[0,1].
+    {
+        gpu::FilmingStageDiagnostics gd{};
+        if (!gpu::scan_spectral_resident(width, height, t.dye.data(), t.icmf.data(),
+                                         t.m_space, /*linear=*/true, &gd))
+            return false;
+    }
+    {
+        ScopedStage _t_spatial(STG_SCAN_SPATIAL);
+        if (do_lens_blur) {
+            const double sg[3] = {params.lens_blur, params.lens_blur, params.lens_blur};
+            if (!gpu::gaussian_blur_rgb_f32(nullptr, width, height, sg)) return false;
+        }
+        if (do_unsharp) {
+            if (!gpu::frame_snapshot_to_aux()) return false;
+            const double sg[3] = {params.unsharp_sigma, params.unsharp_sigma,
+                                  params.unsharp_sigma};
+            if (!gpu::gaussian_blur_rgb_f32(nullptr, width, height, sg)) {
+                gpu::frame_release_aux();
+                return false;
+            }
+            gpu::FilmingStageDiagnostics gd{};
+            const bool uok = gpu::unsharp_resident(width, height, params.unsharp_amount, &gd);
+            gpu::frame_release_aux();
+            if (!uok) return false;
+        }
+    }
+    {
+        gpu::FilmingStageDiagnostics gd{};
+        if (!gpu::cat02_srgb_encode_resident(width, height,
+                                             kRGB_to_RGB_CCTF[SPK_CS_SRGB],
+                                             params.output_cctf_encoding, &gd))
+            return false;
+    }
+    g_gpu_scan_frames.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
 }  // namespace spk
