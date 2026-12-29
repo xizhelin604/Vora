@@ -4,8 +4,8 @@
  */
 package com.spectrafilm.app
 
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -17,9 +17,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
@@ -40,14 +40,12 @@ internal fun settingsTwoPane(widthDp: Float): Boolean = listDetailTwoPane(widthD
 /**
  * Settings, adapted to the window (#293, M3 canonical list-detail).
  *
- * Compact and medium: the single-pane Settings list, and its About / How to use /
- * Diagnostics rows push their own screens via [onOpenDetail].
+ * Compact and medium: the single-pane Settings list hosted inside [VoraGlassScreenScaffold],
+ * and its About / How to use / Diagnostics rows push their own screens via [onOpenDetail].
  *
  * Expanded and wider: the material3-adaptive list-detail scaffold ([ListDetailPanes], #457),
- * the list in a fixed-width leading pane (360dp, 412dp from the large
- * class) and the selected page beside it, with the open row highlighted in the list. About
- * is shown until another row is picked, so the wide pane is never an empty placeholder.
- * Back leaves Settings as a whole, because both panes are one destination.
+ * the list in a fixed-width leading pane (360dp, 412dp from the large class) and the selected
+ * page beside it, with the open row highlighted in the list.
  */
 @Composable
 internal fun SettingsDestination(
@@ -64,13 +62,28 @@ internal fun SettingsDestination(
         // Held across a fold/unfold so the wide layout comes back on the page it showed.
         var detail by rememberSaveable { mutableStateOf(SettingsDetail.ABOUT) }
         if (!settingsTwoPane(windowWidthDp)) {
-            NavScaffold(title, onBack = onBack) { settings(null, onOpenDetail) }
+            VoraGlassScreenScaffold(title = title, onBack = onBack) {
+                settings(null, onOpenDetail)
+            }
         } else ListDetailPanes(
             listWidthDp = sidePaneWidthDp(windowWidthDp),
-            list = { NavScaffold(title, onBack = onBack) { settings(detail) { detail = it } } },
+            list = {
+                VoraGlassScreenScaffold(title = title, onBack = onBack) {
+                    settings(detail) { detail = it }
+                }
+            },
             detail = {
-                DetailPane(stringResource(detail.titleRes)) {
-                    detailContent(detail) { detail = it }
+                if (detail == SettingsDetail.ABOUT) {
+                    VoraGlassScreenScaffold(
+                        title = stringResource(detail.titleRes),
+                        onBack = null,
+                    ) {
+                        detailContent(detail) { detail = it }
+                    }
+                } else {
+                    DetailPane(stringResource(detail.titleRes)) {
+                        detailContent(detail) { detail = it }
+                    }
                 }
             },
         )
@@ -109,8 +122,8 @@ internal fun SettingsDetailContent(
 }
 
 /**
- * The detail pane's frame: a small app bar with the page title and no Back arrow (the pane
- * is not a destination of its own; Back belongs to the list pane's bar).
+ * The detail pane's frame for non-About detail pages: a small app bar with the page title and
+ * no Back arrow (the pane is not a destination of its own; Back belongs to the list pane's bar).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

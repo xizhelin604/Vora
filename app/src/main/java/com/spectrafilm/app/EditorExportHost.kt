@@ -67,6 +67,7 @@ internal fun EditorExportResult(
                     snackbarHost,
                     ctx.getString(R.string.editor_export_saved),
                     actionLabel = ctx.getString(R.string.editor_export_open),
+                    autoDismissMs = 2800L,
                 ) {
                     if (!openExportedFile(ctx, published, mime)) {
                         setStatus(ctx.getString(R.string.editor_status_no_open_target))
@@ -176,6 +177,8 @@ internal fun EditorExportSheetHost(
                 exportAskingNotificationsOnce { launchEditorExport(exportPresets) }
             },
             onDismiss = { exportVm.onAction(ExportAction.CloseSheet) },
+            analysisCacheKey = sourceUri?.toString(),
+            alwaysShowFestive = settings.alwaysShowFestiveWatermark,
         )
     } else if (exportUi.sheetOpen) {
         val exportPresets by exportPresetVm.uiState.collectAsStateWithLifecycle()

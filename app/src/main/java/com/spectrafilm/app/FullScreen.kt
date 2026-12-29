@@ -18,9 +18,13 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
@@ -39,6 +43,39 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+
+/**
+ * Propagates whether the current screen is in full-screen immersive editing mode so child
+ * Dialog / ModalBottomSheet windows can mirror the exact same hidden-system-bars state
+ * without flashing the status bar on open.
+ */
+internal val LocalImmersiveSystemBars = compositionLocalOf { false }
+
+/**
+ * Mirrors the editor's immersive system bars onto a Dialog or ModalBottomSheet window
+ * (resolved via [DialogWindowProvider]) so opening a sheet during full-screen editing
+ * never causes the status bar to flash into view.
+ */
+@Composable
+internal fun SyncDialogWindowImmersiveBars(enabled: Boolean = LocalImmersiveSystemBars.current) {
+    val view = LocalView.current
+    SideEffect {
+        if (!enabled) return@SideEffect
+        val dialogWindow = findDialogWindow(view) ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(dialogWindow, view)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+}
+
+private fun findDialogWindow(view: android.view.View): android.view.Window? {
+    var parent = view.parent
+    while (parent != null) {
+        if (parent is DialogWindowProvider) return parent.window
+        parent = parent.parent
+    }
+    return null
+}
 
 /**
  * While composed with [enabled], hides the status and navigation bars. A swipe in from an

@@ -554,6 +554,8 @@ private fun ProWatermarkSection(
         onClick = { pickerOpen = true },
     )
     if (pickerOpen) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val alwaysShowFestive = remember(ctx) { AppSettings.from(ctx).alwaysShowFestiveWatermark }
         VoraExportFrameSheet(
             config = options.watermark,
             onConfigChange = { next -> onOptionsChange(options.withWatermark(next)) },
@@ -567,6 +569,7 @@ private fun ProWatermarkSection(
             },
             onDismiss = { pickerOpen = false },
             confirmLabelOverride = stringResource(R.string.watermark_picker_done),
+            alwaysShowFestive = alwaysShowFestive,
         )
     }
 }

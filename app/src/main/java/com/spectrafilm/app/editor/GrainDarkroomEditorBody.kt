@@ -151,6 +151,7 @@ internal fun GrainDarkroomEditorBody(
     onParamsMutated: () -> Unit,
     onInteractingChange: (Boolean) -> Unit,
     onShowMessage: (String) -> Unit = {},
+    snackbarHost: androidx.compose.material3.SnackbarHostState? = null,
     frameCounterPosition: Int? = null,
     frameCounterCount: Int = 0,
     folderStripOpen: Boolean = false,
@@ -435,7 +436,23 @@ internal fun GrainDarkroomEditorBody(
                             }
                         }
                     },
-            )
+            ) {
+                if (snackbarHost != null) {
+                    androidx.compose.material3.SnackbarHost(
+                        hostState = snackbarHost,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 11.dp, start = 16.dp, end = 16.dp),
+                        snackbar = { data ->
+                            com.spectrafilm.app.VoraSmokedGlassSnackbar(
+                                snackbarData = data,
+                                hazeState = hazeState,
+                                backdropColor = SpektraBrand.canvasNearBlack,
+                            )
+                        },
+                    )
+                }
+            }
 
             // Bottom Floating Liquid Glass Control Deck (protected by navigationBarsPadding & HUD font clamp)
             // In landscape (maxWidth > maxHeight), cap the dial deck height so the preview canvas

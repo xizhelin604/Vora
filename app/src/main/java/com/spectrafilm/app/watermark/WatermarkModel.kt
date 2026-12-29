@@ -12,8 +12,9 @@ import com.spectrafilm.app.R
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Five curated watermark & paper-frame categories shown as grouped sections in the picker. */
+/** Curated watermark & paper-frame categories shown as grouped sections in the picker. */
 enum class WatermarkCategory(@StringRes val labelRes: Int) {
+    FESTIVE_LIMITED(R.string.watermark_cat_festive_limited),
     CLASSIC_PAPER(R.string.watermark_cat_classic_paper),
     ACCENT_FRAME(R.string.watermark_cat_accent_frame),
     MASTER_MARK(R.string.watermark_cat_master_mark),
@@ -22,7 +23,7 @@ enum class WatermarkCategory(@StringRes val labelRes: Int) {
 }
 
 /**
- * Built-in watermark templates (Phase 1: 9 styles across 5 categories) plus [NONE].
+ * Built-in watermark templates (13 styles across 6 categories, including seasonal F-class) plus [NONE].
  * Persisted by [id]; never rename existing IDs.
  */
 enum class WatermarkTemplateId(
@@ -32,10 +33,16 @@ enum class WatermarkTemplateId(
 ) {
     NONE("none", null, R.string.watermark_style_none),
 
+    // Class F: Festive Limited (seasonal New Year / Spring Festival)
+    F1_FESTIVE_WHITE("f1_festive_white", WatermarkCategory.FESTIVE_LIMITED, R.string.watermark_style_f1_festive_white),
+    F2_FESTIVE_RED("f2_festive_red", WatermarkCategory.FESTIVE_LIMITED, R.string.watermark_style_f2_festive_red),
+    F3_FESTIVE_NAINI("f3_festive_naini", WatermarkCategory.FESTIVE_LIMITED, R.string.watermark_style_f3_festive_naini),
+
     // Class A: Classic Paper
     A1_SPLIT("a1_split", WatermarkCategory.CLASSIC_PAPER, R.string.watermark_style_a1_split),
     A2_CENTER("a2_center", WatermarkCategory.CLASSIC_PAPER, R.string.watermark_style_a2_center),
     A3_TOP_WORDMARK("a3_top_wordmark", WatermarkCategory.CLASSIC_PAPER, R.string.watermark_style_a3_top_wordmark),
+    A4_POLAROID("a4_polaroid", WatermarkCategory.CLASSIC_PAPER, R.string.watermark_style_a4_polaroid),
 
     // Class B: Accent Palette Frame
     B1_PALETTE_DOTS("b1_palette_dots", WatermarkCategory.ACCENT_FRAME, R.string.watermark_style_b1_palette_dots),
@@ -53,9 +60,15 @@ enum class WatermarkTemplateId(
     ;
 
     val isNone: Boolean get() = this == NONE
+    val isPolaroid: Boolean get() = this == A4_POLAROID
+    val isFestive: Boolean get() = category == WatermarkCategory.FESTIVE_LIMITED
     val usesPalette: Boolean get() = category == WatermarkCategory.ACCENT_FRAME
     val isDarkroomFilm: Boolean get() = category == WatermarkCategory.DARKROOM_FILM
     val isOverlay: Boolean get() = category == WatermarkCategory.TEXT_OVERLAY
+    val supportsTextColorPicker: Boolean
+        get() = category == WatermarkCategory.CLASSIC_PAPER ||
+            category == WatermarkCategory.ACCENT_FRAME ||
+            category == WatermarkCategory.MASTER_MARK
 
     companion object {
         val BUILT_IN_STYLES: List<WatermarkTemplateId> = entries.filter { it != NONE }
@@ -87,6 +100,19 @@ enum class WatermarkField(val id: String, @StringRes val labelRes: Int) {
     ;
 
     companion object {
+        /** Fields actually rendered on A4 Polaroid (Signature > Film Name > Date). */
+        val A4_SUPPORTED_FIELDS: Set<WatermarkField> = setOf(
+            SIGNATURE,
+            FILM_NAME,
+            DATE,
+        )
+
+        /** Fields actively supported on F-class festive frames (Film Name & Frame # only). */
+        val FESTIVE_SUPPORTED_FIELDS: Set<WatermarkField> = setOf(
+            FILM_NAME,
+            FRAME_NUMBER,
+        )
+
         /** Default 7 enabled fields on A1 (the default template). */
         val CORE_DEFAULT_SET: Set<WatermarkField> = linkedSetOf(
             FILM_NAME,
@@ -100,7 +126,7 @@ enum class WatermarkField(val id: String, @StringRes val labelRes: Int) {
 
         fun defaultFor(templateId: WatermarkTemplateId): Set<WatermarkField> = when {
             templateId.usesPalette -> CORE_DEFAULT_SET + PALETTE
-            templateId.isDarkroomFilm -> CORE_DEFAULT_SET + FRAME_NUMBER
+            templateId.isDarkroomFilm || templateId.isFestive -> CORE_DEFAULT_SET + FRAME_NUMBER
             else -> CORE_DEFAULT_SET
         }
 
@@ -119,6 +145,36 @@ enum class D1AspectCrop(val id: String, @StringRes val labelRes: Int) {
     companion object {
         fun fromId(raw: String?): D1AspectCrop =
             entries.firstOrNull { it.id == raw || it.name == raw } ?: ORIGINAL
+    }
+}
+
+/** Optional explicit export-time center crop for A4 Polaroid frame. Independent of [D1AspectCrop]; never silent. */
+enum class A4AspectCrop(val id: String, @StringRes val labelRes: Int) {
+    ORIGINAL("original", R.string.watermark_d1_crop_original),
+    SQUARE_1X1("1x1", R.string.watermark_a4_crop_1x1),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): A4AspectCrop =
+            entries.firstOrNull { it.id == raw || it.name == raw } ?: ORIGINAL
+    }
+}
+
+/** User-selectable primary text colour for white-border templates (Class A / B / C). */
+enum class WatermarkTextColorOption(
+    val id: String,
+    @StringRes val labelRes: Int,
+    val fixedArgb: Int?,
+) {
+    INK_BLACK("ink_black", R.string.watermark_color_ink_black, WatermarkPaletteTokens.INK_PRIMARY),
+    ANTIQUE_GOLD("antique_gold", R.string.watermark_color_antique_gold, WatermarkPaletteTokens.ANTIQUE_GOLD),
+    SILVER_GRAY("silver_gray", R.string.watermark_color_silver_gray, WatermarkPaletteTokens.SILVER_GRAY),
+    PHOTO_SAMPLED("photo_sampled", R.string.watermark_color_sampled, null),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): WatermarkTextColorOption =
+            entries.firstOrNull { it.id == raw || it.name == raw } ?: INK_BLACK
     }
 }
 
@@ -159,11 +215,11 @@ data class WatermarkFrameGeometrySpec(
     companion object {
         fun fromJson(obj: JSONObject): WatermarkFrameGeometrySpec = WatermarkFrameGeometrySpec(
             backgroundArgb = obj.optInt("backgroundArgb", WatermarkPaletteTokens.PAPER_WHITE),
-            leftRatio = obj.optDouble("leftRatio", 0.022).toFloat(),
-            rightRatio = obj.optDouble("rightRatio", 0.022).toFloat(),
-            topRatio = obj.optDouble("topRatio", 0.022).toFloat(),
-            bottomRatio = obj.optDouble("bottomRatio", 0.110).toFloat(),
-            photoCornerRadiusRatio = obj.optDouble("photoCornerRadiusRatio", 0.012).toFloat(),
+            leftRatio = obj.optDouble("leftRatio", 0.038).toFloat(),
+            rightRatio = obj.optDouble("rightRatio", 0.038).toFloat(),
+            topRatio = obj.optDouble("topRatio", 0.038).toFloat(),
+            bottomRatio = obj.optDouble("bottomRatio", 0.125).toFloat(),
+            photoCornerRadiusRatio = obj.optDouble("photoCornerRadiusRatio", 0.0).toFloat(),
             hasLeftDoubleVNotch = obj.optBoolean("hasLeftDoubleVNotch", false),
         )
     }
@@ -261,7 +317,10 @@ data class WatermarkTemplateSpec(
 /** Shared colour constants across all 5 categories. */
 object WatermarkPaletteTokens {
     const val PAPER_WHITE: Int = 0xFFFAFAF8.toInt()
+    const val POLAROID_WARM_WHITE: Int = 0xFFFBF8F1.toInt()
     const val INK_PRIMARY: Int = 0xFF1A1917.toInt()
+    const val ANTIQUE_GOLD: Int = 0xFFA67C2E.toInt()
+    const val SILVER_GRAY: Int = 0xFF8A8D91.toInt()
     const val INK_SECONDARY: Int = 0xFF8A857C.toInt()
     const val AMBER_DOT: Int = 0xFFC98A3D.toInt()
     const val HAIRLINE_DIVIDER: Int = 0x261A1917
@@ -278,21 +337,73 @@ object WatermarkPaletteTokens {
     const val OVERLAY_SHADOW_DARK: Int = 0x66000000
     const val OVERLAY_SHADOW_LIGHT: Int = 0x40FFFFFF
     const val OVERLAY_SCRIM_BOTTOM_ALPHA: Int = 0x47 // ~0.28 * 255 = 71.4 -> 0x47
+
+    // Class F: Festive Limited tokens
+    const val FESTIVE_CRIMSON: Int = 0xFF7A1A20.toInt()
+    const val FESTIVE_WARM_WHITE: Int = 0xFFFAF6EE.toInt()
+    const val FESTIVE_LIGHT_GOLD: Int = 0xFFE8C896.toInt()
+    const val FESTIVE_ANTIQUE_GOLD_ON_RED: Int = 0xFFD4A853.toInt()
+
+    /** 6-colour Vora spectral film ribbon (vermilion / amber / moon gold / green / blue / violet). */
+    val SPECTRAL_STRIP_COLORS: List<Int> = listOf(
+        0xFFD14B3A.toInt(), // Vermilion (朱红)
+        0xFFE08B36.toInt(), // Amber (琥珀)
+        0xFFE5C466.toInt(), // Moon Gold (月金)
+        0xFF4D9B6A.toInt(), // Green (绿)
+        0xFF3F7BB8.toInt(), // Blue (蓝)
+        0xFF7B5EA7.toInt(), // Violet (紫)
+    )
 }
 
 /** Canonical built-in template specs (extensible base for Phase 2 custom templates). */
 object WatermarkBuiltInSpecs {
     val CLASSIC_PAPER_GEOMETRY = WatermarkFrameGeometrySpec(
         backgroundArgb = WatermarkPaletteTokens.PAPER_WHITE,
-        leftRatio = 0.022f,
-        rightRatio = 0.022f,
-        topRatio = 0.022f,
-        bottomRatio = 0.110f,
-        photoCornerRadiusRatio = 0.012f,
+        leftRatio = 0.038f,
+        rightRatio = 0.038f,
+        topRatio = 0.038f,
+        bottomRatio = 0.125f,
+        photoCornerRadiusRatio = 0f,
     )
 
     fun specFor(templateId: WatermarkTemplateId): WatermarkTemplateSpec? = when (templateId) {
         WatermarkTemplateId.NONE -> null
+        WatermarkTemplateId.F1_FESTIVE_WHITE -> WatermarkTemplateSpec(
+            id = templateId.id,
+            category = WatermarkCategory.FESTIVE_LIMITED,
+            geometry = WatermarkFrameGeometrySpec(
+                backgroundArgb = WatermarkPaletteTokens.PAPER_WHITE,
+                leftRatio = 0.052f,
+                rightRatio = 0.052f,
+                topRatio = 0.038f,
+                bottomRatio = 0.170f,
+                photoCornerRadiusRatio = 0f,
+            ),
+        )
+        WatermarkTemplateId.F2_FESTIVE_RED -> WatermarkTemplateSpec(
+            id = templateId.id,
+            category = WatermarkCategory.FESTIVE_LIMITED,
+            geometry = WatermarkFrameGeometrySpec(
+                backgroundArgb = WatermarkPaletteTokens.FESTIVE_CRIMSON,
+                leftRatio = 0.050f,
+                rightRatio = 0.050f,
+                topRatio = 0.200f,
+                bottomRatio = 0.150f,
+                photoCornerRadiusRatio = 0f,
+            ),
+        )
+        WatermarkTemplateId.F3_FESTIVE_NAINI -> WatermarkTemplateSpec(
+            id = templateId.id,
+            category = WatermarkCategory.FESTIVE_LIMITED,
+            geometry = WatermarkFrameGeometrySpec(
+                backgroundArgb = WatermarkPaletteTokens.FESTIVE_CRIMSON,
+                leftRatio = 0.050f,
+                rightRatio = 0.050f,
+                topRatio = 0.200f,
+                bottomRatio = 0.190f,
+                photoCornerRadiusRatio = 0f,
+            ),
+        )
         WatermarkTemplateId.A1_SPLIT -> WatermarkTemplateSpec(
             id = templateId.id,
             category = WatermarkCategory.CLASSIC_PAPER,
@@ -307,6 +418,18 @@ object WatermarkBuiltInSpecs {
             id = templateId.id,
             category = WatermarkCategory.CLASSIC_PAPER,
             geometry = CLASSIC_PAPER_GEOMETRY.copy(topRatio = 0.070f),
+        )
+        WatermarkTemplateId.A4_POLAROID -> WatermarkTemplateSpec(
+            id = templateId.id,
+            category = WatermarkCategory.CLASSIC_PAPER,
+            geometry = WatermarkFrameGeometrySpec(
+                backgroundArgb = WatermarkPaletteTokens.POLAROID_WARM_WHITE,
+                leftRatio = 0.065f,
+                rightRatio = 0.065f,
+                topRatio = 0.065f,
+                bottomRatio = 0.270f,
+                photoCornerRadiusRatio = 0f,
+            ),
         )
         WatermarkTemplateId.B1_PALETTE_DOTS -> WatermarkTemplateSpec(
             id = templateId.id,
@@ -332,8 +455,8 @@ object WatermarkBuiltInSpecs {
                 rightRatio = 0.048f,
                 topRatio = 0.062f,
                 bottomRatio = 0.078f,
-                photoCornerRadiusRatio = 0.008f,
-                hasLeftDoubleVNotch = true,
+                photoCornerRadiusRatio = 0f,
+                hasLeftDoubleVNotch = false,
             ),
         )
         WatermarkTemplateId.E1_OVERLAY_LEFT -> WatermarkTemplateSpec(
@@ -359,6 +482,8 @@ data class WatermarkConfig(
     val signature: String = "",
     val customLocation: String = "",
     val d1Crop: D1AspectCrop = D1AspectCrop.ORIGINAL,
+    val a4Crop: A4AspectCrop = A4AspectCrop.ORIGINAL,
+    val textColor: WatermarkTextColorOption = WatermarkTextColorOption.INK_BLACK,
     /** Tracks whether the user explicitly disabled B-series palette or D1 frame number. */
     val userDisabledPalette: Boolean = false,
     val userDisabledFrameNumber: Boolean = false,
@@ -375,7 +500,7 @@ data class WatermarkConfig(
         if (next.usesPalette && !userDisabledPalette) {
             nextFields.add(WatermarkField.PALETTE)
         }
-        if (next.isDarkroomFilm && !userDisabledFrameNumber) {
+        if ((next.isDarkroomFilm || next.isFestive) && !userDisabledFrameNumber) {
             nextFields.add(WatermarkField.FRAME_NUMBER)
         }
         return copy(templateId = next, enabledFields = nextFields)
@@ -407,12 +532,18 @@ data class WatermarkConfig(
         if (isNone) return "none"
         val sortedFields = enabledFields.map { it.id }.sorted().joinToString(",")
         return buildString {
-            append("wm:v1|tpl=").append(templateId.id)
+            append("wm:v2|tpl=").append(templateId.id)
             append("|f=").append(sortedFields)
             if (signature.isNotBlank()) append("|sig=").append(signature.trim())
             if (customLocation.isNotBlank()) append("|loc=").append(customLocation.trim())
             if (templateId == WatermarkTemplateId.D1_MEDIUM_FORMAT && d1Crop != D1AspectCrop.ORIGINAL) {
                 append("|crop=").append(d1Crop.id)
+            }
+            if (templateId == WatermarkTemplateId.A4_POLAROID && a4Crop != A4AspectCrop.ORIGINAL) {
+                append("|a4crop=").append(a4Crop.id)
+            }
+            if (templateId.supportsTextColorPicker && textColor != WatermarkTextColorOption.INK_BLACK) {
+                append("|clr=").append(textColor.id)
             }
             customTemplateSpec?.let { append("|ctpl=").append(it.id) }
         }
@@ -425,6 +556,8 @@ data class WatermarkConfig(
         if (signature.isNotEmpty()) put("signature", signature)
         if (customLocation.isNotEmpty()) put("customLocation", customLocation)
         if (d1Crop != D1AspectCrop.ORIGINAL) put("d1Crop", d1Crop.id)
+        if (a4Crop != A4AspectCrop.ORIGINAL) put("a4Crop", a4Crop.id)
+        if (textColor != WatermarkTextColorOption.INK_BLACK) put("textColor", textColor.id)
         if (userDisabledPalette) put("userDisabledPalette", true)
         if (userDisabledFrameNumber) put("userDisabledFrameNumber", true)
         customTemplateSpec?.let { put("customTemplateSpec", it.toJson()) }
@@ -467,6 +600,10 @@ data class WatermarkConfig(
                 signature = cleanText(obj.optString("signature", ""), SIGNATURE_MAX_CHARS),
                 customLocation = cleanText(obj.optString("customLocation", ""), LOCATION_MAX_CHARS),
                 d1Crop = D1AspectCrop.fromId(obj.optString("d1Crop", D1AspectCrop.ORIGINAL.id)),
+                a4Crop = A4AspectCrop.fromId(obj.optString("a4Crop", A4AspectCrop.ORIGINAL.id)),
+                textColor = WatermarkTextColorOption.fromId(
+                    obj.optString("textColor", WatermarkTextColorOption.INK_BLACK.id),
+                ),
                 userDisabledPalette = obj.optBoolean("userDisabledPalette", false),
                 userDisabledFrameNumber = obj.optBoolean("userDisabledFrameNumber", false),
                 customTemplateSpec = obj.optJSONObject("customTemplateSpec")
@@ -521,6 +658,8 @@ data class WatermarkPhotoAnalysis(
     val useDarkOverlayText: Boolean,
     /** True only when contrast on the bottom strip is insufficient and a 0->0.28 gradient scrim is needed. */
     val needsOverlayScrim: Boolean,
+    /** Dominant photo colour darkened to HSL L <= 0.45 (falls back to Ink Black #1A1917 for monochrome/neutral). */
+    val sampledTextColor: Int = WatermarkPaletteTokens.INK_PRIMARY,
 ) {
     companion object {
         val FALLBACK = WatermarkPhotoAnalysis(
@@ -534,6 +673,7 @@ data class WatermarkPhotoAnalysis(
             bottomStripLuminance = 0.45f,
             useDarkOverlayText = false,
             needsOverlayScrim = true,
+            sampledTextColor = WatermarkPaletteTokens.INK_PRIMARY,
         )
     }
 }

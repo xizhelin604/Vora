@@ -73,13 +73,13 @@
 
     <!-- strings_screens.xml -->
     <string name="screen_settings_language">应用语言</string>
-    <string name="screen_settings_language_note">当前：%1$s。打开此应用的系统语言设置。</string>
+    <string name="screen_settings_language_note">当前：%1$s · 系统语言设置</string>
     <string name="screen_settings_preview_auto">自动预览尺寸</string>
-    <string name="screen_settings_preview_auto_note">根据本设备的内存、处理器和屏幕选择：%1$d px。</string>
-    <string name="screen_settings_preview_auto_off_note">已关闭：使用下方的尺寸。自动将选择 %1$d px。</string>
+    <string name="screen_settings_preview_auto_note">按设备性能自动选择（%1$d px）</string>
+    <string name="screen_settings_preview_auto_off_note">手动设置（自动 %1$d px）</string>
     <string name="screen_settings_draft_auto">自动草稿尺寸</string>
-    <string name="screen_settings_draft_auto_note">从 %1$d px 开始，并根据本设备渲染草稿的速度调整。</string>
-    <string name="screen_settings_draft_auto_off_note">已关闭：使用下方的尺寸。自动将从 %1$d px 开始。</string>
+    <string name="screen_settings_draft_auto_note">从 %1$d px 起按渲染速度调整</string>
+    <string name="screen_settings_draft_auto_off_note">手动设置（自动 %1$d px）</string>
     <string name="screen_settings_update_view">查看新功能</string>
     <string name="screen_settings_auto_update">自动检查更新</string>
     <string name="screen_settings_auto_update_note">每天最多一次，在打开应用时。只向 GitHub 查询最新版本，不会发送任何关于你或你的照片的信息。</string>

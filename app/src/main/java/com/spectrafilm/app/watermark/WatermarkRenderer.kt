@@ -4,18 +4,16 @@
  *
  * Anti-OOM guarantees:
  *  - Zero `canvas.saveLayer` on full-resolution bitmaps.
- *  - Zero duplicate full-resolution photo copies for rounded corners, D1 crop, or V-notches:
- *    D1 6x6/6x7 crop draws directly from `srcRect`; rounded corners paint 4 tiny anti-aliased
- *    background-coloured corner spandrels (`Path.FillType.EVEN_ODD`); D1 V-notches paint 2 tiny
- *    solid black triangles directly over the photo edge.
+ *  - Zero duplicate full-resolution photo copies for D1/A4 explicit center crop (`srcRect`).
  *  - Preserves `Bitmap.Config.RGBA_F16` under `SDK_INT >= 26` guard and output `ColorSpace`.
- *  - Picker 9-style previews share a single short-edge 420px thumbnail and a single 120px
+ *  - Picker style previews share a single short-edge 420px thumbnail and a single 120px
  *    color/luminance analysis per photo.
  */
 package com.spectrafilm.app.watermark
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorSpace
 import android.graphics.LinearGradient
@@ -26,9 +24,63 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
 import com.spectrafilm.app.FilmBorderRenderer
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+/** Process-wide decoded bitmap cache for festive mascot assets (decoded once, never per preview frame). */
+internal object WatermarkAssetCache {
+    const val F3_NAINI_ASSET = "奶泥羊年节日装.png"
+
+    private val lock = Any()
+    private val cache = HashMap<String, Bitmap>()
+
+    fun getBitmap(context: Context?, assetPath: String): Bitmap? {
+        if (context == null) return null
+        synchronized(lock) {
+            cache[assetPath]?.takeUnless { it.isRecycled }?.let { return it }
+        }
+        val appContext = context.applicationContext ?: context
+        val bytes = readAssetBytes(appContext, assetPath) ?: return null
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        synchronized(lock) {
+            val existing = cache[assetPath]?.takeUnless { it.isRecycled }
+            if (existing != null) {
+                if (existing !== decoded) decoded.recycle()
+                return existing
+            }
+            cache[assetPath] = decoded
+            return decoded
+        }
+    }
+
+    private fun readAssetBytes(appContext: Context, assetPath: String): ByteArray? {
+        // 1. Primary path: Android runtime AssetManager2 (UTF-8 raw byte lookup in APK).
+        runCatching {
+            appContext.assets.open(assetPath).use { return it.readBytes() }
+        }
+        // 2. Fallback for JVM/Robolectric ZipFile when non-ASCII asset entry lacks UTF-8 flag bit 0x800.
+        runCatching {
+            val cp437Path = String(assetPath.toByteArray(Charsets.UTF_8), java.nio.charset.Charset.forName("IBM437"))
+            appContext.assets.open(cp437Path).use { return it.readBytes() }
+        }
+        // 3. Final JVM unit-test fallback reading directly from module assets directory on host filesystem.
+        val localCandidates = listOf(
+            java.io.File("src/main/assets/$assetPath"),
+            java.io.File("app/src/main/assets/$assetPath"),
+        )
+        for (file in localCandidates) {
+            if (file.isFile) {
+                return runCatching { file.readBytes() }.getOrNull()
+            }
+        }
+        return null
+    }
+}
 
 /** Result of rendering a watermarked bitmap alongside its [WatermarkLayout]. */
 internal data class WatermarkRenderResult(
@@ -51,10 +103,13 @@ internal object WatermarkRenderer {
         metadata: WatermarkPhotoMetadata,
         analysisCacheKey: String? = null,
         precomputedAnalysis: WatermarkPhotoAnalysis? = null,
+        festiveContext: FestiveContext = FestiveWatermarkCalendar.resolveForRendering(),
     ): WatermarkRenderResult? {
         if (config.isNone || photo.isRecycled || photo.width <= 0 || photo.height <= 0) return null
 
-        val needsAnalysis = config.templateId.usesPalette || config.templateId.isOverlay
+        val needsAnalysis = config.templateId.usesPalette ||
+            config.templateId.isOverlay ||
+            (config.templateId.supportsTextColorPicker && config.textColor == WatermarkTextColorOption.PHOTO_SAMPLED)
         val analysis = when {
             precomputedAnalysis != null -> precomputedAnalysis
             needsAnalysis -> WatermarkColorAnalyzer.analyzeBitmap(photo, analysisCacheKey)
@@ -68,6 +123,7 @@ internal object WatermarkRenderer {
             metadata = metadata,
             analysis = analysis,
             measurer = measurer,
+            festiveContext = festiveContext,
         ) ?: return null
 
         val out = renderWithLayout(context, photo, layout)
@@ -142,9 +198,7 @@ internal object WatermarkRenderer {
         val photoPaint = Paint(Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(photo, srcRect, dstRect, photoPaint)
 
-        // 3. Anti-OOM rounded photo corners: overdraw ONLY the 4 tiny corner spandrels in the
-        //    frame background colour using EVEN_ODD path fill. Zero saveLayer, zero bitmap copy,
-        //    crisp anti-aliased edges on all Android API levels.
+        // 3. Optional rounded photo corners (all built-in templates use 0px pure square corners).
         if (layout.hasFrameBackground && layout.photoCornerRadiusPx > 0.5f) {
             val outer = RectF(
                 layout.photoRect.left - 1f,
@@ -171,22 +225,7 @@ internal object WatermarkRenderer {
             canvas.drawPath(cornerMask, maskPaint)
         }
 
-        // 4. D1 left double V-notches (drawn directly over left photo edge, zero saveLayer).
-        if (layout.notches.isNotEmpty()) {
-            val notchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-            val path = Path()
-            for (tri in layout.notches) {
-                notchPaint.color = tri.colorArgb
-                path.reset()
-                path.moveTo(tri.x1, tri.y1)
-                path.lineTo(tri.x2, tri.y2)
-                path.lineTo(tri.x3, tri.y3)
-                path.close()
-                canvas.drawPath(path, notchPaint)
-            }
-        }
-
-        // 5. Class E adaptive bottom linear gradient scrim (0 -> 0.28 alpha black, height 0.16S).
+        // 4. Class E adaptive bottom linear gradient scrim (0 -> 0.28 alpha black, height 0.16S).
         layout.scrim?.let { sc ->
             val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
@@ -196,6 +235,11 @@ internal object WatermarkRenderer {
                 )
             }
             canvas.drawRect(sc.left, sc.top, sc.right, sc.bottom, scrimPaint)
+        }
+
+        // 5. Class F deterministic film-grain rings (F1 amber / F2 light gold).
+        if (layout.grainRings.isNotEmpty()) {
+            drawGrainRings(canvas, layout.grainRings)
         }
 
         // 6. Circles (A1 amber dot / B1 5-colour palette dots).
@@ -238,7 +282,17 @@ internal object WatermarkRenderer {
             }
         }
 
-        // 9. Text runs with exact letterSpacing alignment compensation & "tnum".
+        // 8b. Class F3 cached mascot overlay (drawn AFTER both paper background and photo).
+        layout.mascotOverlay?.let { ov ->
+            val mascotBmp = WatermarkAssetCache.getBitmap(context, ov.assetPath)
+            if (mascotBmp != null && !mascotBmp.isRecycled) {
+                val mascotPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+                val dst = RectF(ov.left, ov.top, ov.right, ov.bottom)
+                canvas.drawBitmap(mascotBmp, null, dst, mascotPaint)
+            }
+        }
+
+        // 9. Text runs with exact letterSpacing alignment compensation, rotation & "tnum".
         if (layout.texts.isNotEmpty()) {
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
             for (run in layout.texts) {
@@ -266,7 +320,76 @@ internal object WatermarkRenderer {
                     WatermarkTextAlign.CENTER -> run.anchorX - measured / 2f + 0.5f * trailingTrack
                     WatermarkTextAlign.RIGHT -> run.anchorX - measured + trailingTrack
                 }
-                canvas.drawText(run.text, drawX, run.baselineY, textPaint)
+                if (run.rotationDegrees != 0f) {
+                    canvas.save()
+                    canvas.rotate(run.rotationDegrees, run.anchorX, run.baselineY)
+                    canvas.drawText(run.text, drawX, run.baselineY, textPaint)
+                    canvas.restore()
+                } else {
+                    canvas.drawText(run.text, drawX, run.baselineY, textPaint)
+                }
+            }
+        }
+
+        // 10. Class F full-width 6-colour Vora spectral ribbon along the very bottom edge.
+        layout.bottomSpectrumStrip?.let { strip ->
+            if (strip.colors.isNotEmpty() && strip.heightPx > 0f) {
+                val segPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                val segW = layout.outWidth.toFloat() / strip.colors.size.toFloat()
+                val topY = layout.outHeight.toFloat() - strip.heightPx
+                val botY = layout.outHeight.toFloat()
+                strip.colors.forEachIndexed { idx, argb ->
+                    segPaint.color = argb
+                    val x0 = idx * segW
+                    val x1 = if (idx == strip.colors.lastIndex) layout.outWidth.toFloat() else x0 + segW + 0.5f
+                    canvas.drawRect(x0, topY, x1, botY, segPaint)
+                }
+            }
+        }
+    }
+
+    /**
+     * Draws deterministic film-grain dot rings with fixed PRNG seeds so low-res picker previews
+     * and full-resolution exports match identically.
+     */
+    private fun drawGrainRings(canvas: Canvas, rings: List<WatermarkGrainRing>) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        for (ring in rings) {
+            val rng = Random(ring.seed)
+            val baseRgb = ring.colorArgb and 0x00FFFFFF
+            val r = ring.radius
+            val twoPi = 2.0 * PI
+
+            // Core silver-grain ring band (120 evenly distributed particles with triangular radial jitter).
+            val coreCount = 120
+            for (i in 0 until coreCount) {
+                val angle = (i.toDouble() / coreCount) * twoPi + (rng.nextDouble() - 0.5) * (twoPi / coreCount) * 0.9
+                val radialJitter = (rng.nextFloat() + rng.nextFloat() - 1f) * 0.14f
+                val dist = r * (1.0f + radialJitter)
+                val px = ring.cx + (cos(angle) * dist).toFloat()
+                val py = ring.cy + (sin(angle) * dist).toFloat()
+                val dotR = max(0.6f, r * (0.036f + rng.nextFloat() * 0.052f))
+                val alpha = (140 + rng.nextInt(106)).coerceIn(0, 255)
+                paint.color = (alpha shl 24) or baseRgb
+                canvas.drawCircle(px, py, dotR, paint)
+            }
+
+            // Soft inner & outer halation scatter particles (54 finer grains).
+            val scatterCount = 54
+            for (i in 0 until scatterCount) {
+                val angle = rng.nextDouble() * twoPi
+                val band = if (rng.nextBoolean()) {
+                    1.08f + rng.nextFloat() * 0.16f
+                } else {
+                    0.74f + rng.nextFloat() * 0.16f
+                }
+                val dist = r * band
+                val px = ring.cx + (cos(angle) * dist).toFloat()
+                val py = ring.cy + (sin(angle) * dist).toFloat()
+                val dotR = max(0.5f, r * (0.022f + rng.nextFloat() * 0.032f))
+                val alpha = (58 + rng.nextInt(82)).coerceIn(0, 255)
+                paint.color = (alpha shl 24) or baseRgb
+                canvas.drawCircle(px, py, dotR, paint)
             }
         }
     }

@@ -174,6 +174,7 @@ internal fun ColumnScope.EditorToolContent(
             photoMetadata = watermarkMetadata,
             framelessFormat = exportOptions.format.isHighBitDepth() ||
                 exportOptions.format == ExportFormat.SCENE_LINEAR_TIFF,
+            alwaysShowFestive = settings.alwaysShowFestiveWatermark,
         )
         Category.PRESETS -> EditorPresetPanel(
             dispatchers = dispatchers,

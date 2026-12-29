@@ -59,16 +59,56 @@ class WatermarkSampleGeneratorTest {
         )
 
         try {
-            // 1. All 9 styles × Portrait + Landscape (18 samples)
+            val festiveNewYear2027 = FestiveWatermarkCalendar.resolveForRendering(FestiveDate(2026, 12, 29))
+            // 1. All built-in styles × Portrait + Landscape (F1/F2/F3 portrait samples use 2026-12-29 -> 2027 New Year)
             for (tpl in WatermarkTemplateId.BUILT_IN_STYLES) {
                 val cfg = WatermarkConfig(
                     templateId = tpl,
                     enabledFields = WatermarkField.defaultFor(tpl),
-                    signature = if (tpl == WatermarkTemplateId.C1_SIGNATURE_CENTER) "Alex Lin" else "",
+                    signature = if (tpl == WatermarkTemplateId.C1_SIGNATURE_CENTER || tpl == WatermarkTemplateId.A4_POLAROID) "Alex Lin" else "",
                 )
-                saveSample(outDir, "${tpl.id}_portrait.jpg", context, portrait, cfg, standardMeta)
-                saveSample(outDir, "${tpl.id}_landscape.jpg", context, landscape, cfg, standardMeta)
+                saveSample(outDir, "${tpl.id}_portrait.jpg", context, portrait, cfg, standardMeta, festiveNewYear2027)
+                if (!tpl.isFestive) {
+                    saveSample(outDir, "${tpl.id}_landscape.jpg", context, landscape, cfg, standardMeta, festiveNewYear2027)
+                }
             }
+
+            // Explicit wide-border & colour variant showcase samples
+            saveSample(
+                outDir,
+                "a1_split_silver_gray_portrait.jpg",
+                context,
+                portrait,
+                WatermarkConfig(
+                    templateId = WatermarkTemplateId.A1_SPLIT,
+                    textColor = WatermarkTextColorOption.SILVER_GRAY,
+                ),
+                standardMeta,
+            )
+            saveSample(
+                outDir,
+                "a1_split_sampled_color_portrait.jpg",
+                context,
+                portrait,
+                WatermarkConfig(
+                    templateId = WatermarkTemplateId.A1_SPLIT,
+                    textColor = WatermarkTextColorOption.PHOTO_SAMPLED,
+                ),
+                standardMeta,
+            )
+            saveSample(
+                outDir,
+                "a4_polaroid_portrait_1x1.jpg",
+                context,
+                portrait,
+                WatermarkConfig(
+                    templateId = WatermarkTemplateId.A4_POLAROID,
+                    enabledFields = WatermarkField.CORE_DEFAULT_SET + WatermarkField.SIGNATURE,
+                    signature = "Alex Lin · Summer",
+                    a4Crop = A4AspectCrop.SQUARE_1X1,
+                ),
+                standardMeta,
+            )
 
             // Extra C1 English user signature proof (Caveat 500 handwriting)
             saveSample(
@@ -240,6 +280,46 @@ class WatermarkSampleGeneratorTest {
         }
     }
 
+    @Test
+    fun generateFestivePortraitSamples() {
+        assumeTrue(
+            "Festive sample generation runs only when VORA_GENERATE_FESTIVE_SAMPLES=1",
+            System.getenv("VORA_GENERATE_FESTIVE_SAMPLES") == "1",
+        )
+        val context = RuntimeEnvironment.getApplication()
+        val outDir = resolveOutputDir()
+        outDir.mkdirs()
+
+        val portrait = createGoldenHourPhoto(1200, 1600)
+        val standardMeta = WatermarkPhotoMetadata(
+            filmName = "Warm Negative 200",
+            dateTimeRaw = "2026:12:29 15:32:00",
+            equivFocalLength35mm = 35,
+            aperture = 2.0,
+            exposureTimeSec = 0.004,
+            iso = 200,
+            cameraModel = "Vora M1",
+            lensModel = "35mm f/2",
+            lightboxFrameNumber = 14,
+        )
+        val festiveNewYear2027 = FestiveWatermarkCalendar.resolveForRendering(FestiveDate(2026, 12, 29))
+        val mascotBmp = WatermarkAssetCache.getBitmap(context, WatermarkAssetCache.F3_NAINI_ASSET)
+        requireNotNull(mascotBmp) {
+            "F3 mascot '${WatermarkAssetCache.F3_NAINI_ASSET}' failed to decode"
+        }
+        try {
+            for (tpl in WatermarkTemplateId.byCategory(WatermarkCategory.FESTIVE_LIMITED)) {
+                val cfg = WatermarkConfig(
+                    templateId = tpl,
+                    enabledFields = WatermarkField.defaultFor(tpl),
+                )
+                saveSample(outDir, "${tpl.id}_portrait.jpg", context, portrait, cfg, standardMeta, festiveNewYear2027)
+            }
+        } finally {
+            portrait.recycle()
+        }
+    }
+
     private fun saveSample(
         outDir: File,
         fileName: String,
@@ -247,8 +327,15 @@ class WatermarkSampleGeneratorTest {
         photo: Bitmap,
         config: WatermarkConfig,
         metadata: WatermarkPhotoMetadata,
+        festiveContext: FestiveContext = FestiveWatermarkCalendar.resolveForRendering(),
     ): WatermarkLayout? {
-        val result = WatermarkRenderer.render(context, photo, config, metadata) ?: return null
+        val result = WatermarkRenderer.render(
+            context = context,
+            photo = photo,
+            config = config,
+            metadata = metadata,
+            festiveContext = festiveContext,
+        ) ?: return null
         try {
             FileOutputStream(File(outDir, fileName)).use { fos ->
                 result.bitmap.compress(Bitmap.CompressFormat.JPEG, 96, fos)

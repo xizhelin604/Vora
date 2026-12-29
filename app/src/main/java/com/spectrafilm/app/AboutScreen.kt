@@ -1,38 +1,49 @@
 /*
- * Spektrafilm for Android — About section. GPLv3.
+ * Spektrafilm for Android — About screen (3-card Smoked Liquid Glass layout). GPLv3.
  * Film modeling powered by spektrafilm.
  *
- * The dedication, credits/thanks, author links, version, license and source, as its own
- * scrollable screen (AboutScreen), reached from the editor menu and the About row in
- * Settings. Links open via Links.open(). Self-contained Material3, no new dependency.
+ * Brand header card, Thanks card (6 chips), and consolidated Open-source & license card
+ * (preserving GPL-3.0-only, LGPL-2.1-only, and mandatory upstream attribution notices +
+ * offline legal documents viewer).
  */
 package com.spectrafilm.app
 
 import android.content.Context
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AssistChip
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,15 +51,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
@@ -80,52 +94,40 @@ private val bundledLegalDocuments = listOf(
     LegalDocument(R.string.screen_about_doc_libraw_cddl, LIBRAW_CDDL_ASSET),
 )
 
-/** Full-screen About, used when reached from the top-bar / Settings. */
+/** Full-screen About, sharing the Smoked Liquid Glass card system with Settings. */
 @Composable
-fun AboutScreen(onOpenHowTo: (() -> Unit)? = null) {
-    // The guide is a real destination when the host offers one ([onOpenHowTo]); rendering it
-    // over this screen instead stacked its header on top of the host's, so you read the guide
-    // under a bar that said "About". The inline path stays for hosts with no navigation.
-    var showHowTo by remember { mutableStateOf(false) }
+fun AboutScreen(
+    @Suppress("UNUSED_PARAMETER") onOpenHowTo: (() -> Unit)? = null,
+) {
+    val scaffoldHost = LocalVoraGlassScaffoldHost.current
+    val scrollState = scaffoldHost?.scrollState ?: rememberScrollState()
+    val outerPadding = scaffoldHost?.contentPadding ?: PaddingValues(top = 8.dp, bottom = 24.dp)
 
-    if (showHowTo) {
-        HowToUseScreen(onBack = { showHowTo = false })
-        return
+    ProvideVoraDarkGlassContentTheme {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(VoraSettingsGlassTokens.ScreenBackground)
+                .verticalScroll(scrollState)
+                .padding(outerPadding)
+                .padding(horizontal = VoraSettingsGlassTokens.PageHorizontalPadding),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            AboutContent()
+        }
     }
-
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        AboutContent(onOpenHowTo = { if (onOpenHowTo != null) onOpenHowTo() else showHowTo = true })
-    }
-}
-
-/** An [AssistChip] that opens [url] in the browser; TalkBack announces the action as such. */
-@Composable
-private fun LinkChip(label: String, url: String) {
-    val ctx = LocalContext.current
-    val opensInBrowser = stringResource(R.string.screen_opens_in_browser)
-    AssistChip(
-        onClick = { Links.open(ctx, url) },
-        label = { Text(label) },
-        // Label only: the chip's own click action is kept (a null action merges).
-        modifier = Modifier.semantics { onClick(label = opensInBrowser, action = null) },
-    )
 }
 
 /**
- * About as a stack of M3 filled cards, one per topic, on the same surfaceContainer as the
- * grouped Settings list. One tonal action leads (How to use); everything else is a link chip
- * or the outlined notices button, so no two filled buttons compete (m3-design-language,
- * "one high-emphasis action per screen").
+ * Streamlined 3-card About layout (16dp horizontal margin, 16dp vertical gap between cards):
+ * 1. Brand header card (Vora + version · by Grayson Lin + tagline)
+ * 2. Thanks card (acknowledgement copy + 6 glass link chips)
+ * 3. Open-source & license card (GPL-3.0-only, LGPL-2.1-only, mandatory attribution,
+ *    offline legal notices, and compact source code link)
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AboutContent(onOpenHowTo: () -> Unit) {
+private fun AboutContent() {
     val ctx = LocalContext.current
     var showOpenSourceNotices by remember { mutableStateOf(false) }
 
@@ -133,116 +135,220 @@ private fun AboutContent(onOpenHowTo: () -> Unit) {
         OpenSourceNoticesDialog(onDismiss = { showOpenSourceNotices = false })
     }
 
-    ContentCard {
-        Text(
-            stringResource(R.string.app_name),
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(
-            stringResource(R.string.screen_about_version, appVersionName(ctx), appVersionCode(ctx)),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            stringResource(R.string.screen_about_tagline),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        FilledTonalButton(
-            onClick = onOpenHowTo,
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    // --- Card 1: Brand header card ---
+    VoraGlassCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 18.dp),
         ) {
-            Text(stringResource(R.string.screen_how_to_use_app))
+            Text(
+                text = stringResource(R.string.app_name),
+                fontSize = 24.sp,
+                lineHeight = 30.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = VoraSettingsGlassTokens.TitleColor,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(
+                    R.string.screen_about_version_author,
+                    appVersionName(ctx),
+                    appVersionCode(ctx),
+                ),
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = VoraSettingsGlassTokens.SubtitleColor,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.screen_about_tagline),
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = VoraSettingsGlassTokens.BodyColor,
+            )
         }
     }
 
-    AboutSection(stringResource(R.string.screen_about_thanks_heading)) {
-        Text(
-            stringResource(R.string.screen_about_thanks_body),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LinkChip(stringResource(R.string.screen_link_akshay), Links.SOURCE)
-            LinkChip(stringResource(R.string.screen_link_spektrafilm), Links.SPEKTRAFILM)
-            LinkChip(stringResource(R.string.screen_link_haze), Links.HAZE)
-            LinkChip(stringResource(R.string.screen_link_colour_science), Links.COLOUR_SCIENCE)
-            LinkChip(stringResource(R.string.screen_link_libraw), Links.LIBRAW)
-            LinkChip(stringResource(R.string.screen_link_pixls), Links.PIXLS)
-        }
-    }
-
-    AboutSection(stringResource(R.string.screen_about_author_heading)) {
-        Text(stringResource(R.string.screen_about_author_name), style = MaterialTheme.typography.bodyMedium)
-    }
-
-    AboutSection(stringResource(R.string.screen_about_license_heading)) {
-        Text(
-            stringResource(R.string.screen_about_license_body),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Text(
-            stringResource(R.string.screen_about_libraw_route_note, LIBRAW_ROUTE_STATUS),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-
-    // The GPLv3 section 7(b) attribution term (see NOTICE.md) is only binding if
-    // the notice is actually reachable, so it is shown here rather than living
-    // only in a file nobody opens. The notice block itself is selectable so it
-    // can be copied verbatim into a derivative's own credits screen.
-    AboutSection(stringResource(R.string.screen_about_reuse_heading)) {
-        Text(
-            stringResource(R.string.screen_about_reuse_body),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        SelectionContainer {
-            Column {
-                Text(
-                    stringResource(R.string.screen_about_reuse_notice_app),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                Text(
-                    stringResource(R.string.screen_about_reuse_notice_engine),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+    // --- Card 2: Thanks card ---
+    VoraGlassCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.screen_about_thanks_heading),
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.2.sp,
+                color = VoraSettingsGlassTokens.AccentAmber,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.screen_about_thanks_body),
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = VoraSettingsGlassTokens.BodyColor,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 2.dp),
+            ) {
+                VoraGlassLinkChip(stringResource(R.string.screen_link_akshay), Links.SOURCE)
+                VoraGlassLinkChip(stringResource(R.string.screen_link_spektrafilm), Links.SPEKTRAFILM)
+                VoraGlassLinkChip(stringResource(R.string.screen_link_haze), Links.HAZE)
+                VoraGlassLinkChip(stringResource(R.string.screen_link_colour_science), Links.COLOUR_SCIENCE)
+                VoraGlassLinkChip(stringResource(R.string.screen_link_libraw), Links.LIBRAW)
+                VoraGlassLinkChip(stringResource(R.string.screen_link_pixls), Links.PIXLS)
             }
         }
-        Text(
-            stringResource(R.string.screen_about_reuse_both),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        OutlinedButton(
-            onClick = { showOpenSourceNotices = true },
-            modifier = Modifier.fillMaxWidth(),
+    }
+
+    // --- Card 3: Consolidated Open-source & license card ---
+    VoraGlassCard {
+        // Section A: GPL-3.0-only & LibRaw LGPL-2.1-only route
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(stringResource(R.string.screen_about_open_source_notices))
+            Text(
+                text = stringResource(R.string.screen_about_open_source_license_heading),
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.2.sp,
+                color = VoraSettingsGlassTokens.AccentAmber,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.screen_about_license_body),
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = VoraSettingsGlassTokens.BodyColor,
+            )
+            Text(
+                text = stringResource(R.string.screen_about_libraw_route_note, LIBRAW_ROUTE_STATUS),
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = VoraSettingsGlassTokens.SubtitleColor,
+            )
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LinkChip(stringResource(R.string.screen_link_source_code), Links.SOURCE)
-            LinkChip(stringResource(R.string.screen_link_releases), Links.RELEASES)
-            LinkChip(stringResource(R.string.screen_link_gplv3), Links.GPLV3)
-            LinkChip(stringResource(R.string.screen_report_issue), Links.NEW_ISSUE)
+
+        VoraGlassHairlineDivider(startIndent = 18.dp, endIndent = 18.dp)
+
+        // Section B: GPLv3 section 7(b) mandatory attribution & reuse terms (verbatim selectable)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.screen_about_reuse_heading),
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = VoraSettingsGlassTokens.TitleColor,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.screen_about_reuse_body),
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = VoraSettingsGlassTokens.BodyMutedColor,
+            )
+            SelectionContainer {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SpektraBrand.settingsGlassNoticeWellBg)
+                        .border(0.5.dp, SpektraBrand.settingsGlassNoticeWellBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.screen_about_reuse_notice_app),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = VoraSettingsGlassTokens.NoticeTextColor,
+                    )
+                    Text(
+                        text = stringResource(R.string.screen_about_reuse_notice_engine),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = VoraSettingsGlassTokens.NoticeTextColor,
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.screen_about_reuse_both),
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = VoraSettingsGlassTokens.SubtitleColor,
+            )
+
+            // Compact actions: View source code + Open-source notices + Releases + GPLv3
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 6.dp),
+            ) {
+                VoraGlassLinkChip(
+                    label = stringResource(R.string.screen_about_view_source_code),
+                    url = Links.SOURCE,
+                    accent = true,
+                    showExternalIcon = true,
+                )
+                VoraGlassActionChip(
+                    label = stringResource(R.string.screen_about_open_source_notices),
+                    onClick = { showOpenSourceNotices = true },
+                )
+                VoraGlassLinkChip(stringResource(R.string.screen_link_releases), Links.RELEASES)
+                VoraGlassLinkChip(stringResource(R.string.screen_link_gplv3), Links.GPLV3)
+            }
         }
     }
 }
 
-/** One About topic: a [ContentCard] led by a title-medium heading. */
 @Composable
-private fun AboutSection(title: String, content: @Composable () -> Unit) {
-    ContentCard {
+private fun VoraGlassActionChip(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .heightIn(min = 32.dp)
+            .clip(CircleShape)
+            .background(SpektraBrand.settingsGlassChipBg, CircleShape)
+            .border(0.75.dp, VoraSettingsGlassTokens.CapsuleRimBrush, CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = SpektraBrand.settingsGlassRippleStrong),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
-            title,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.semantics { heading() },
+            text = label,
+            fontSize = 12.5.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Medium,
+            color = VoraSettingsGlassTokens.BodyColor,
+            maxLines = 1,
+            softWrap = false,
         )
-        content()
     }
 }
 
@@ -259,94 +365,115 @@ private fun OpenSourceNoticesDialog(onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // M3 full-screen dialog: a small app bar with Close leading and the title
-                // beside it (m3-design-language, components-communication "Full-screen
-                // dialogs"); it has nothing to confirm, so there is no trailing action.
-                @OptIn(ExperimentalMaterial3Api::class)
-                TopAppBar(
-                    title = {
+        ProvideVoraDarkGlassContentTheme {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = VoraSettingsGlassTokens.ScreenBackground,
+                contentColor = VoraSettingsGlassTokens.TitleColor,
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    @OptIn(ExperimentalMaterial3Api::class)
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = VoraSettingsGlassTokens.ScreenBackground,
+                            titleContentColor = VoraSettingsGlassTokens.TitleColor,
+                            navigationIconContentColor = VoraSettingsGlassTokens.TitleColor,
+                        ),
+                        title = {
+                            Text(
+                                stringResource(R.string.screen_about_open_source_notices),
+                                modifier = Modifier.semantics { heading() },
+                            )
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = onDismiss) {
+                                Icon(
+                                    SpectraIcons.Cancel,
+                                    contentDescription = stringResource(R.string.screen_close),
+                                )
+                            }
+                        },
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         Text(
-                            stringResource(R.string.screen_about_open_source_notices),
+                            stringResource(R.string.screen_about_notices_app_heading),
+                            style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.semantics { heading() },
                         )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onDismiss) {
-                            Icon(SpectraIcons.Cancel, contentDescription = stringResource(R.string.screen_close))
-                        }
-                    },
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.screen_about_notices_app_heading),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        stringResource(R.string.screen_about_notices_app_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        stringResource(R.string.screen_about_notices_libraw_heading),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        stringResource(R.string.screen_about_notices_libraw_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        LIBRAW_LICENSE_STATUS,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        LIBRAW_ROUTE_STATUS,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LinkChip(stringResource(R.string.screen_link_libraw_source), Links.LIBRAW_SOURCE)
-                        LinkChip(
-                            stringResource(R.string.screen_link_libraw_archive), Links.LIBRAW_0222_ARCHIVE,
+                        Text(
+                            stringResource(R.string.screen_about_notices_app_body),
+                            style = MaterialTheme.typography.bodyMedium,
                         )
-                        LinkChip(stringResource(R.string.screen_link_app_source), Links.SOURCE)
-                        LinkChip(stringResource(R.string.screen_link_release_materials), Links.RELEASES)
-                    }
-                    Text(
-                        stringResource(R.string.screen_about_bundled_docs_heading),
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        bundledLegalDocuments.forEach { document ->
-                            FilterChip(
-                                selected = selectedDocument == document,
-                                onClick = { selectedDocument = document },
-                                label = { Text(stringResource(document.titleRes)) },
-                                // One-of-many document picker: announce as a radio choice.
-                                modifier = Modifier.semantics { role = Role.RadioButton },
+                        Text(
+                            stringResource(R.string.screen_about_notices_libraw_heading),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            stringResource(R.string.screen_about_notices_libraw_body),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            LIBRAW_LICENSE_STATUS,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            LIBRAW_ROUTE_STATUS,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            VoraGlassLinkChip(stringResource(R.string.screen_link_libraw_source), Links.LIBRAW_SOURCE)
+                            VoraGlassLinkChip(
+                                stringResource(R.string.screen_link_libraw_archive),
+                                Links.LIBRAW_0222_ARCHIVE,
+                            )
+                            VoraGlassLinkChip(stringResource(R.string.screen_link_app_source), Links.SOURCE)
+                            VoraGlassLinkChip(stringResource(R.string.screen_link_release_materials), Links.RELEASES)
+                        }
+                        Text(
+                            stringResource(R.string.screen_about_bundled_docs_heading),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            bundledLegalDocuments.forEach { document ->
+                                FilterChip(
+                                    selected = selectedDocument == document,
+                                    onClick = { selectedDocument = document },
+                                    label = { Text(stringResource(document.titleRes)) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = VoraSettingsGlassTokens.AccentAmber.copy(alpha = 0.22f),
+                                        selectedLabelColor = VoraSettingsGlassTokens.AccentAmber,
+                                    ),
+                                    modifier = Modifier.semantics { role = Role.RadioButton },
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = VoraSettingsGlassTokens.DividerColor)
+                        Text(
+                            stringResource(selectedDocument.titleRes),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        SelectionContainer {
+                            Text(
+                                documentText,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
                             )
                         }
-                    }
-                    HorizontalDivider()
-                    Text(
-                        stringResource(selectedDocument.titleRes),
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    SelectionContainer {
-                        Text(
-                            documentText,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
                     }
                 }
             }

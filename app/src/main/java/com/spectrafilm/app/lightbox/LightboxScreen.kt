@@ -1004,6 +1004,8 @@ internal fun LightboxScreen(
                 requestBatchExport(selectedRecordsInOrder, chosenConfig)
             },
             onDismiss = { batchExportSheetOpen = false },
+            analysisCacheKey = firstRecord.id,
+            alwaysShowFestive = settings.alwaysShowFestiveWatermark,
         )
     }
 

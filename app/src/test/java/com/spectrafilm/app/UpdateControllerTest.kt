@@ -224,4 +224,18 @@ class UpdateControllerTest {
             assertTrue(play.installed.isEmpty())
         }
     }
+
+    @Test
+    fun inlineCheckUpdatesStateWithoutOpeningDialogAndOpensReleasePageDirectly() {
+        val backend = Backend(newer)
+        val c = controller(backend)
+        c.onAction(UpdateAction.CheckInline)
+        assertEquals(UpdateStatus.AVAILABLE, c.state.value.status)
+        assertEquals("v0.12.0", c.state.value.latestTag)
+        assertNull("Inline check must not pop up a modal dialog", c.state.value.offer)
+
+        c.onAction(UpdateAction.OpenReleasePage)
+        assertEquals(listOf(newer), backend.opened)
+        assertNull(c.state.value.offer)
+    }
 }

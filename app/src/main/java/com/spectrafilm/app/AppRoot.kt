@@ -602,6 +602,9 @@ internal fun AppRoot(
                         // Full screen editing: system bars hide while the editor is on top
                         // and come back on any other screen.
                         ImmersiveSystemBars(enabled = settingsUi.fullScreenEditing)
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalImmersiveSystemBars provides settingsUi.fullScreenEditing,
+                        ) {
                         EditorScreen(
                             dispatchers = dispatchers,
                             editorVm = editorVm,
@@ -640,6 +643,7 @@ internal fun AppRoot(
                             },
                             onSettingsAction = onSettingsAction,
                         )
+                        }
                     }
                 }
                 entry<SettingsRoute> {
@@ -701,7 +705,10 @@ internal fun AppRoot(
                     }
                 }
                 entry<AboutRoute> {
-                    NavScaffold(stringResource(R.string.editor_action_about), onBack = { pop() }) {
+                    VoraGlassScreenScaffold(
+                        title = stringResource(R.string.editor_action_about),
+                        onBack = { pop() },
+                    ) {
                         AboutScreen(onOpenHowTo = { push(HowToRoute) })
                     }
                 }
@@ -877,13 +884,7 @@ internal fun NavScaffold(
 internal fun AppContent(host: AppHost, settings: AppSettings) {
     val settingsVm = host.settingsVm
     val updateVm = host.updateVm
-    // Theme follows the saved settings state, so a Settings edit re-themes at once.
     val settingsUi by settingsVm.uiState.collectAsStateWithLifecycle()
-    val dark = when (settingsUi.theme) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
     val view = androidx.compose.ui.platform.LocalView.current
     SideEffect {
         var cur: Context? = view.context
@@ -892,13 +893,13 @@ internal fun AppContent(host: AppHost, settings: AppSettings) {
         }
         val window = (cur as? android.app.Activity)?.window ?: return@SideEffect
         val controller = androidx.core.view.WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = !dark
-        controller.isAppearanceLightNavigationBars = !dark
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
     }
     val updateUi by updateVm.uiState.collectAsStateWithLifecycle()
     // Launch-time "what's new" check: at most daily, off in Settings, never on Play.
     LaunchedEffect(Unit) { updateVm.onAction(UpdateAction.AutoCheck) }
-    SpektraTheme(dark = dark, dynamicColor = settingsUi.dynamicColor) {
+    SpektraTheme {
         AppRoot(
             host = host,
             settings = settings,

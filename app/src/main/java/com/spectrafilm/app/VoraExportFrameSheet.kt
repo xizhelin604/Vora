@@ -86,19 +86,25 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spectrafilm.app.camera.CaptureFilmRoll
+import com.spectrafilm.app.watermark.A4AspectCrop
 import com.spectrafilm.app.watermark.D1AspectCrop
+import com.spectrafilm.app.watermark.FestiveContext
+import com.spectrafilm.app.watermark.FestiveDate
+import com.spectrafilm.app.watermark.FestiveWatermarkCalendar
 import com.spectrafilm.app.watermark.WatermarkCategory
 import com.spectrafilm.app.watermark.WatermarkColorAnalyzer
 import com.spectrafilm.app.watermark.WatermarkConfig
 import com.spectrafilm.app.watermark.WatermarkField
 import com.spectrafilm.app.watermark.WatermarkLayout
 import com.spectrafilm.app.watermark.WatermarkMetadataFormatter
+import com.spectrafilm.app.watermark.WatermarkPaletteTokens
 import com.spectrafilm.app.watermark.WatermarkPhotoAnalysis
 import com.spectrafilm.app.watermark.WatermarkPhotoMetadata
 import com.spectrafilm.app.watermark.WatermarkPreviewCache
 import com.spectrafilm.app.watermark.WatermarkRenderResult
 import com.spectrafilm.app.watermark.WatermarkRenderer
 import com.spectrafilm.app.watermark.WatermarkTemplateId
+import com.spectrafilm.app.watermark.WatermarkTextColorOption
 import kotlinx.coroutines.withContext
 
 /**
@@ -229,11 +235,12 @@ private data class SharedPickerPreviewSource(
 @Composable
 private fun rememberSharedPickerPreviewSource(
     previewBitmap: Bitmap?,
+    analysisCacheKey: String? = null,
 ): SharedPickerPreviewSource? {
     val dispatchers = rememberAppDispatchers()
     var prepared by remember { mutableStateOf<SharedPickerPreviewSource?>(null) }
 
-    LaunchedEffect(previewBitmap) {
+    LaunchedEffect(previewBitmap, analysisCacheKey) {
         val next = withContext(dispatchers.default) {
             val src = previewBitmap ?: return@withContext null
             acquirePreviewLease(src)?.use { lease ->
@@ -245,6 +252,11 @@ private fun rememberSharedPickerPreviewSource(
                     targetShortEdgePx = WatermarkRenderer.PICKER_SHARED_SHORT_EDGE_PX,
                 )
                 val analysis = WatermarkColorAnalyzer.analyzeBitmap(thumb, cacheKey = key)
+                if (!analysisCacheKey.isNullOrBlank()) {
+                    // Mirror latest preview analysis under the export cache key so preview and
+                    // full-resolution export always use the exact same sampled text ink colour.
+                    WatermarkColorAnalyzer.putCached(analysisCacheKey, analysis)
+                }
                 SharedPickerPreviewSource(key = key, thumb = thumb, analysis = analysis)
             }
         }
@@ -271,17 +283,21 @@ private fun rememberRenderedWatermarkCard(
     source: SharedPickerPreviewSource?,
     config: WatermarkConfig,
     metadata: WatermarkPhotoMetadata,
+    festiveContext: FestiveContext = FestiveWatermarkCalendar.resolveForRendering(),
 ): WatermarkRenderResult? {
     val context = LocalContext.current
     val dispatchers = rememberAppDispatchers()
-    val cacheKey = remember(source?.key, config, metadata) {
+    val cacheKey = remember(source?.key, config, metadata, festiveContext) {
         if (source == null || config.isNone) null
-        else "${source.key}|${config.cacheKey()}|${metadata.cacheKey()}"
+        else buildString {
+            append(source.key).append('|').append(config.cacheKey()).append('|').append(metadata.cacheKey())
+            if (config.templateId.isFestive) append('|').append(festiveContext.cacheKey())
+        }
     }
     var result by remember(cacheKey) {
         mutableStateOf(cacheKey?.let(WatermarkPreviewCache::get))
     }
-    LaunchedEffect(source, config, metadata, cacheKey) {
+    LaunchedEffect(source, config, metadata, festiveContext, cacheKey) {
         if (source == null || config.isNone || cacheKey == null) {
             result = null
             return@LaunchedEffect
@@ -300,6 +316,7 @@ private fun rememberRenderedWatermarkCard(
                     metadata = metadata,
                     analysisCacheKey = source.key,
                     precomputedAnalysis = source.analysis,
+                    festiveContext = festiveContext,
                 )
             }.getOrNull()
         }
@@ -327,15 +344,29 @@ internal fun VoraExportFrameSheet(
     onDismiss: () -> Unit,
     inSheet: Boolean = true,
     confirmLabelOverride: String? = null,
+    analysisCacheKey: String? = null,
+    alwaysShowFestive: Boolean = false,
+    festiveDate: FestiveDate = FestiveDate.today(),
 ) {
     val context = LocalContext.current
     val isBatch = batchCount > 1
     val framelessFormat = exportFormat.isHighBitDepth() || exportFormat == ExportFormat.SCENE_LINEAR_TIFF
     val effectiveConfig = if (framelessFormat) WatermarkConfig.NONE else config
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val pickerFestiveContext = remember(festiveDate, alwaysShowFestive) {
+        FestiveWatermarkCalendar.resolveForPicker(festiveDate, alwaysShowFestive)
+    }
+    val renderFestiveContext = remember(festiveDate) {
+        FestiveWatermarkCalendar.resolveForRendering(festiveDate)
+    }
 
-    val sharedSource = rememberSharedPickerPreviewSource(previewBitmap)
-    val activeRender = rememberRenderedWatermarkCard(sharedSource, effectiveConfig, photoMetadata)
+    val sharedSource = rememberSharedPickerPreviewSource(previewBitmap, analysisCacheKey)
+    val activeRender = rememberRenderedWatermarkCard(
+        source = sharedSource,
+        config = effectiveConfig,
+        metadata = photoMetadata,
+        festiveContext = renderFestiveContext,
+    )
     val omittedFields = activeRender?.layout?.omittedFields.orEmpty()
 
     val sheetContent: @Composable () -> Unit = {
@@ -428,6 +459,8 @@ internal fun VoraExportFrameSheet(
                     photoMetadata = photoMetadata,
                     omittedFields = omittedFields,
                     framelessFormat = framelessFormat,
+                    showFestiveGroup = pickerFestiveContext != null,
+                    festiveContext = renderFestiveContext,
                 )
             }
 
@@ -602,6 +635,7 @@ private fun WatermarkCategoryGroupSection(
     sharedSource: SharedPickerPreviewSource?,
     previewBitmap: Bitmap?,
     metadata: WatermarkPhotoMetadata,
+    festiveContext: FestiveContext,
     onSelectTemplate: (WatermarkTemplateId) -> Unit,
 ) {
     Column(
@@ -619,7 +653,12 @@ private fun WatermarkCategoryGroupSection(
             ) {
                 templates.forEach { tpl ->
                     val cardConfig = remember(baseConfig, tpl) { baseConfig.forPreviewCard(tpl) }
-                    val cardRender = rememberRenderedWatermarkCard(sharedSource, cardConfig, metadata)
+                    val cardRender = rememberRenderedWatermarkCard(
+                        source = sharedSource,
+                        config = cardConfig,
+                        metadata = metadata,
+                        festiveContext = festiveContext,
+                    )
                     val selected = tpl == selectedTemplate
                     WatermarkTemplateCard(
                         templateId = tpl,
@@ -723,22 +762,25 @@ private fun WatermarkFieldChip(
     field: WatermarkField,
     checked: Boolean,
     omitted: Boolean,
-    paletteInactive: Boolean,
+    inactive: Boolean,
+    inactiveBadgeRes: Int?,
     onToggle: () -> Unit,
 ) {
     val bg = when {
         omitted -> SpektraBrand.lightboxSurface.copy(alpha = 0.55f)
-        checked && !paletteInactive -> SpektraBrand.cameraRawBadgeBg
+        inactive -> SpektraBrand.lightboxSurface.copy(alpha = 0.58f)
+        checked -> SpektraBrand.cameraRawBadgeBg
         else -> SpektraBrand.lightboxSurface
     }
     val borderColor = when {
         omitted -> SpektraBrand.onCanvas.copy(alpha = 0.22f)
-        checked && !paletteInactive -> SpektraBrand.cameraAccentAmber
+        inactive -> SpektraBrand.onCanvas.copy(alpha = 0.20f)
+        checked -> SpektraBrand.cameraAccentAmber
         else -> SpektraBrand.lightboxBorder
     }
     val textColor = when {
         omitted -> SpektraBrand.onCanvas.copy(alpha = 0.44f)
-        paletteInactive -> SpektraBrand.onCanvas.copy(alpha = 0.45f)
+        inactive -> SpektraBrand.onCanvas.copy(alpha = 0.42f)
         checked -> SpektraBrand.cameraAccentAmber
         else -> SpektraBrand.onCanvas.copy(alpha = 0.80f)
     }
@@ -746,7 +788,7 @@ private fun WatermarkFieldChip(
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = bg,
-        border = BorderStroke(if (checked && !omitted && !paletteInactive) 1.dp else 0.75.dp, borderColor),
+        border = BorderStroke(if (checked && !omitted && !inactive) 1.dp else 0.75.dp, borderColor),
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onToggle)
@@ -761,7 +803,7 @@ private fun WatermarkFieldChip(
                 text = stringResource(field.labelRes),
                 color = textColor,
                 fontSize = 12.sp,
-                fontWeight = if (checked && !omitted) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (checked && !omitted && !inactive) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
             )
             if (omitted) {
@@ -771,13 +813,85 @@ private fun WatermarkFieldChip(
                     fontSize = 9.5.sp,
                     maxLines = 1,
                 )
-            } else if (paletteInactive) {
+            } else if (inactiveBadgeRes != null) {
                 Text(
-                    text = stringResource(R.string.watermark_field_palette_only_b),
+                    text = stringResource(inactiveBadgeRes),
                     color = SpektraBrand.onCanvas.copy(alpha = 0.38f),
                     fontSize = 9.5.sp,
                     maxLines = 1,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatermarkTextColorPickerRow(
+    selectedColor: WatermarkTextColorOption,
+    sampledArgb: Int,
+    onSelectColor: (WatermarkTextColorOption) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DarkroomSectionHeading(stringResource(R.string.watermark_section_text_color))
+        ProvideGrainHudDensity {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WatermarkTextColorOption.entries.forEach { option ->
+                    val selected = option == selectedColor
+                    val swatchArgb = option.fixedArgb ?: sampledArgb
+                    val isSampled = option == WatermarkTextColorOption.PHOTO_SAMPLED
+                    val label = stringResource(option.labelRes)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .selectable(
+                                selected = selected,
+                                role = Role.RadioButton,
+                                onClick = { onSelectColor(option) },
+                            )
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("${GrainLayoutTestTags.EXPORT_WATERMARK_COLOR_PREFIX}${option.name}"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(1.8.dp, SpektraBrand.cameraAccentAmber, CircleShape)
+                                    } else {
+                                        Modifier.border(0.8.dp, SpektraBrand.onCanvas.copy(alpha = 0.24f), CircleShape)
+                                    },
+                                )
+                                .padding(3.dp)
+                                .clip(CircleShape)
+                                .background(Color(swatchArgb)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isSampled) {
+                                Icon(
+                                    imageVector = SpectraIcons.Eyedropper,
+                                    contentDescription = null,
+                                    tint = Color(WatermarkPaletteTokens.PAPER_WHITE),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = label,
+                            color = if (selected) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.72f),
+                            fontSize = 10.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }
@@ -878,6 +992,8 @@ private fun VoraWatermarkPickerBody(
     photoMetadata: WatermarkPhotoMetadata,
     omittedFields: Set<WatermarkField>,
     framelessFormat: Boolean,
+    showFestiveGroup: Boolean,
+    festiveContext: FestiveContext,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -956,8 +1072,13 @@ private fun VoraWatermarkPickerBody(
         }
     }
 
-    // Five grouped template categories (9 styles total)
-    WatermarkCategory.entries.forEach { category ->
+    // Grouped template categories (Festive Limited sits first during holiday windows or when enabled in Settings).
+    val visibleCategories = remember(showFestiveGroup) {
+        WatermarkCategory.entries.filter { cat ->
+            cat != WatermarkCategory.FESTIVE_LIMITED || showFestiveGroup
+        }
+    }
+    visibleCategories.forEach { category ->
         val templates = remember(category) { WatermarkTemplateId.byCategory(category) }
         WatermarkCategoryGroupSection(
             category = category,
@@ -967,6 +1088,7 @@ private fun VoraWatermarkPickerBody(
             sharedSource = sharedSource,
             previewBitmap = previewBitmap,
             metadata = photoMetadata,
+            festiveContext = festiveContext,
             onSelectTemplate = { tpl ->
                 GrainHaptics.detentTick(context)
                 onConfigChange(config.withTemplate(tpl))
@@ -988,11 +1110,21 @@ private fun VoraWatermarkPickerBody(
                         val checked = config.isEnabled(field)
                         val omitted = field in omittedFields
                         val paletteInactive = field == WatermarkField.PALETTE && !config.templateId.usesPalette
+                        val polaroidInactive = config.templateId.isPolaroid && field !in WatermarkField.A4_SUPPORTED_FIELDS
+                        val festiveInactive = config.templateId.isFestive && field !in WatermarkField.FESTIVE_SUPPORTED_FIELDS
+                        val inactive = paletteInactive || polaroidInactive || festiveInactive
+                        val inactiveBadgeRes = when {
+                            festiveInactive && checked -> R.string.watermark_field_festive_hidden_badge
+                            paletteInactive -> R.string.watermark_field_palette_only_b
+                            polaroidInactive && checked -> R.string.watermark_field_polaroid_hidden_badge
+                            else -> null
+                        }
                         WatermarkFieldChip(
                             field = field,
                             checked = checked,
                             omitted = omitted,
-                            paletteInactive = paletteInactive,
+                            inactive = inactive,
+                            inactiveBadgeRes = inactiveBadgeRes,
                             onToggle = {
                                 GrainHaptics.detentTick(context)
                                 onConfigChange(config.toggleField(field))
@@ -1000,6 +1132,26 @@ private fun VoraWatermarkPickerBody(
                         )
                     }
                 }
+            }
+
+            if (config.templateId.isPolaroid) {
+                Text(
+                    text = stringResource(R.string.watermark_a4_fields_hint),
+                    color = SpektraBrand.onCanvas.copy(alpha = 0.50f),
+                    fontSize = 11.sp,
+                    lineHeight = 15.5.sp,
+                    modifier = Modifier.testTag(GrainLayoutTestTags.EXPORT_WATERMARK_A4_HINT),
+                )
+            }
+
+            if (config.templateId.isFestive) {
+                Text(
+                    text = stringResource(R.string.watermark_f_fields_hint),
+                    color = SpektraBrand.onCanvas.copy(alpha = 0.50f),
+                    fontSize = 11.sp,
+                    lineHeight = 15.5.sp,
+                    modifier = Modifier.testTag(GrainLayoutTestTags.EXPORT_WATERMARK_FESTIVE_HINT),
+                )
             }
 
             if (omittedFields.isNotEmpty()) {
@@ -1016,15 +1168,38 @@ private fun VoraWatermarkPickerBody(
             }
         }
 
-        // Contextual quick input: Signature (C1 or when Signature field is toggled on)
-        if (config.templateId == WatermarkTemplateId.C1_SIGNATURE_CENTER ||
-            config.isEnabled(WatermarkField.SIGNATURE)
+        // Primary text ink colour picker (Class A / B / C white-border templates only; hidden on D1 & E).
+        if (config.templateId.supportsTextColorPicker) {
+            WatermarkTextColorPickerRow(
+                selectedColor = config.textColor,
+                sampledArgb = sharedSource?.analysis?.sampledTextColor ?: WatermarkPaletteTokens.INK_PRIMARY,
+                onSelectColor = { nextColor ->
+                    GrainHaptics.detentTick(context)
+                    onConfigChange(config.copy(textColor = nextColor))
+                },
+            )
+        }
+
+        // Contextual quick input: Signature (C1, A4 Polaroid, or when Signature field is toggled on; hidden on F-class)
+        if (!config.templateId.isFestive && (
+                config.templateId == WatermarkTemplateId.C1_SIGNATURE_CENTER ||
+                    config.templateId == WatermarkTemplateId.A4_POLAROID ||
+                    config.isEnabled(WatermarkField.SIGNATURE)
+                )
         ) {
             DarkroomTextField(
                 value = config.signature,
                 onValueChange = { raw ->
                     val cleaned = raw.replace('\n', ' ').take(WatermarkConfig.SIGNATURE_MAX_CHARS)
-                    onConfigChange(config.copy(signature = cleaned))
+                    val shouldAutoEnable = config.signature.isBlank() &&
+                        cleaned.isNotBlank() &&
+                        !config.isEnabled(WatermarkField.SIGNATURE)
+                    val nextFields = if (shouldAutoEnable) {
+                        config.enabledFields + WatermarkField.SIGNATURE
+                    } else {
+                        config.enabledFields
+                    }
+                    onConfigChange(config.copy(signature = cleaned, enabledFields = nextFields))
                 },
                 label = stringResource(R.string.watermark_signature_label),
                 placeholder = stringResource(R.string.watermark_signature_placeholder),
@@ -1032,8 +1207,8 @@ private fun VoraWatermarkPickerBody(
             )
         }
 
-        // Contextual quick input: Manual offline Location (when Location chip is checked)
-        if (config.isEnabled(WatermarkField.LOCATION)) {
+        // Contextual quick input: Manual offline Location (when Location chip is checked & not Polaroid/Festive)
+        if (config.isEnabled(WatermarkField.LOCATION) && !config.templateId.isPolaroid && !config.templateId.isFestive) {
             DarkroomTextField(
                 value = config.customLocation,
                 onValueChange = { raw ->
@@ -1045,6 +1220,41 @@ private fun VoraWatermarkPickerBody(
                     ?: stringResource(R.string.watermark_location_placeholder),
                 supportingText = null,
             )
+        }
+
+        // Contextual A4 Polaroid explicit export 1:1 crop toggle (independent from D1 crop; never silent)
+        if (config.templateId == WatermarkTemplateId.A4_POLAROID) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DarkroomSectionHeading(stringResource(R.string.watermark_d1_crop_title))
+                ProvideGrainHudDensity {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        A4AspectCrop.entries.forEach { crop ->
+                            DarkroomChoicePill(
+                                label = stringResource(crop.labelRes),
+                                selected = config.a4Crop == crop,
+                                onClick = {
+                                    GrainHaptics.detentTick(context)
+                                    onConfigChange(config.copy(a4Crop = crop))
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("${GrainLayoutTestTags.EXPORT_WATERMARK_A4_CROP_PREFIX}${crop.name}"),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.watermark_d1_crop_note),
+                    color = SpektraBrand.onCanvas.copy(alpha = 0.48f),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+            }
         }
 
         // Contextual D1 explicit export aspect crop toggle (default ORIGINAL, never silent)
@@ -1095,10 +1305,23 @@ internal fun VoraWatermarkInlineControls(
     previewBitmap: Bitmap?,
     photoMetadata: WatermarkPhotoMetadata,
     framelessFormat: Boolean,
+    alwaysShowFestive: Boolean = false,
+    festiveDate: FestiveDate = FestiveDate.today(),
 ) {
     val sharedSource = rememberSharedPickerPreviewSource(previewBitmap)
     val effectiveConfig = if (framelessFormat) WatermarkConfig.NONE else config
-    val activeRender = rememberRenderedWatermarkCard(sharedSource, effectiveConfig, photoMetadata)
+    val pickerFestiveContext = remember(festiveDate, alwaysShowFestive) {
+        FestiveWatermarkCalendar.resolveForPicker(festiveDate, alwaysShowFestive)
+    }
+    val renderFestiveContext = remember(festiveDate) {
+        FestiveWatermarkCalendar.resolveForRendering(festiveDate)
+    }
+    val activeRender = rememberRenderedWatermarkCard(
+        source = sharedSource,
+        config = effectiveConfig,
+        metadata = photoMetadata,
+        festiveContext = renderFestiveContext,
+    )
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1111,6 +1334,8 @@ internal fun VoraWatermarkInlineControls(
             photoMetadata = photoMetadata,
             omittedFields = activeRender?.layout?.omittedFields.orEmpty(),
             framelessFormat = framelessFormat,
+            showFestiveGroup = pickerFestiveContext != null,
+            festiveContext = renderFestiveContext,
         )
     }
 }
@@ -1151,6 +1376,9 @@ internal fun VoraWatermarkEntryCard(
             add(resources.getString(R.string.watermark_fields_count, config.enabledFields.size))
             if (config.templateId == WatermarkTemplateId.D1_MEDIUM_FORMAT && config.d1Crop != D1AspectCrop.ORIGINAL) {
                 add(resources.getString(config.d1Crop.labelRes))
+            }
+            if (config.templateId == WatermarkTemplateId.A4_POLAROID && config.a4Crop != A4AspectCrop.ORIGINAL) {
+                add(resources.getString(config.a4Crop.labelRes))
             }
         }.joinToString(" · ")
     }

@@ -15,12 +15,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.spectrafilm.app.watermark.A4AspectCrop
 import com.spectrafilm.app.watermark.D1AspectCrop
+import com.spectrafilm.app.watermark.FestiveDate
 import com.spectrafilm.app.watermark.WatermarkCategory
 import com.spectrafilm.app.watermark.WatermarkConfig
 import com.spectrafilm.app.watermark.WatermarkField
 import com.spectrafilm.app.watermark.WatermarkPhotoMetadata
 import com.spectrafilm.app.watermark.WatermarkTemplateId
+import com.spectrafilm.app.watermark.WatermarkTextColorOption
 import com.spectrafilm.engine.ColorSpace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -94,13 +97,13 @@ class VoraExportFrameSheetTest {
                     onConfirmExport = { confirmed = it },
                     onDismiss = {},
                     inSheet = false,
+                    festiveDate = FestiveDate(2026, 12, 29),
                 )
             }
         }
         compose.waitForIdle()
 
-        // Verify NONE + all 9 built-in styles are selectable (scroll category header into view first
-        // because cards sit inside horizontalScroll rows nested in the verticalScroll column).
+        // Verify NONE + all 10 built-in styles (including A4 Polaroid) are selectable.
         compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}${WatermarkTemplateId.NONE.name}")
             .performScrollTo()
             .performClick()
@@ -119,18 +122,41 @@ class VoraExportFrameSheetTest {
             }
         }
 
-        // Switch to D1 and confirm explicit 6x6 crop toggle appears and updates config.
+        // Select A4 Polaroid: verify text color dots appear, A4 hidden-fields hint appears, and 1:1 crop updates independently.
+        compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}group_${WatermarkCategory.CLASSIC_PAPER.name}")
+            .performScrollTo()
+        compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}${WatermarkTemplateId.A4_POLAROID.name}")
+            .performScrollTo()
+            .performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag(GrainLayoutTestTags.EXPORT_WATERMARK_A4_HINT).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_WATERMARK_COLOR_PREFIX}${WatermarkTextColorOption.SILVER_GRAY.name}")
+            .performScrollTo()
+            .performClick()
+        compose.waitForIdle()
+        assertEquals(WatermarkTextColorOption.SILVER_GRAY, currentConfig.textColor)
+        compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_WATERMARK_A4_CROP_PREFIX}${A4AspectCrop.SQUARE_1X1.name}")
+            .performScrollTo()
+            .performClick()
+        compose.waitForIdle()
+        assertEquals(A4AspectCrop.SQUARE_1X1, currentConfig.a4Crop)
+        assertEquals(D1AspectCrop.ORIGINAL, currentConfig.d1Crop)
+
+        // Switch to D1: verify text color dots are hidden on D1, and 6x6 crop updates independently of A4 crop.
         compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}group_${WatermarkCategory.DARKROOM_FILM.name}")
             .performScrollTo()
         compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}${WatermarkTemplateId.D1_MEDIUM_FORMAT.name}")
             .performScrollTo()
             .performClick()
         compose.waitForIdle()
+        compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_WATERMARK_COLOR_PREFIX}${WatermarkTextColorOption.INK_BLACK.name}")
+            .assertDoesNotExist()
         compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_WATERMARK_D1_CROP_PREFIX}${D1AspectCrop.SQUARE_6X6.name}")
             .performScrollTo()
             .performClick()
         compose.waitForIdle()
         assertEquals(D1AspectCrop.SQUARE_6X6, currentConfig.d1Crop)
+        assertEquals(A4AspectCrop.SQUARE_1X1, currentConfig.a4Crop)
 
         // Toggle a field chip and confirm single export.
         compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_WATERMARK_FIELD_PREFIX}${WatermarkField.TIME.name}")
@@ -145,7 +171,56 @@ class VoraExportFrameSheetTest {
 
         assertEquals(WatermarkTemplateId.D1_MEDIUM_FORMAT, confirmed?.templateId)
         assertEquals(D1AspectCrop.SQUARE_6X6, confirmed?.d1Crop)
+        assertEquals(A4AspectCrop.SQUARE_1X1, confirmed?.a4Crop)
+        assertEquals(WatermarkTextColorOption.SILVER_GRAY, confirmed?.textColor)
         assertTrue(confirmed?.isEnabled(WatermarkField.TIME) == true)
+    }
+
+    @Test
+    fun festiveGroupHiddenOutsideWindowShownWhenAlwaysShowEnabledAndHidesColorPicker() {
+        var currentConfig by mutableStateOf(WatermarkConfig.DEFAULT)
+        var alwaysShow by mutableStateOf(false)
+        val meta = WatermarkPhotoMetadata(filmName = "Warm Negative 200", lightboxFrameNumber = 8)
+
+        compose.setContent {
+            MaterialTheme {
+                VoraExportFrameSheet(
+                    config = currentConfig,
+                    onConfigChange = { currentConfig = it },
+                    previewBitmap = null,
+                    photoMetadata = meta,
+                    exportFormat = ExportFormat.JPEG,
+                    batchCount = 1,
+                    onConfirmExport = {},
+                    onDismiss = {},
+                    inSheet = false,
+                    alwaysShowFestive = alwaysShow,
+                    festiveDate = FestiveDate(2026, 6, 15),
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // Outside holiday window with alwaysShow=false -> festive group must be hidden
+        compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}group_${WatermarkCategory.FESTIVE_LIMITED.name}")
+            .assertDoesNotExist()
+
+        // Enable alwaysShow -> festive group appears at top & selecting F1 hides text color dots and shows F-class hint
+        alwaysShow = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}group_${WatermarkCategory.FESTIVE_LIMITED.name}")
+            .performScrollTo()
+            .assertIsDisplayed()
+        compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}${WatermarkTemplateId.F1_FESTIVE_WHITE.name}")
+            .performScrollTo()
+            .performClick()
+        compose.waitForIdle()
+        assertEquals(WatermarkTemplateId.F1_FESTIVE_WHITE, currentConfig.templateId)
+        compose.onNodeWithTag(GrainLayoutTestTags.EXPORT_WATERMARK_FESTIVE_HINT)
+            .performScrollTo()
+            .assertIsDisplayed()
+        compose.onNodeWithTag("${GrainLayoutTestTags.EXPORT_WATERMARK_COLOR_PREFIX}${WatermarkTextColorOption.INK_BLACK.name}")
+            .assertDoesNotExist()
     }
 
     @Test
@@ -208,6 +283,8 @@ class VoraExportFrameSheetTest {
             templateId = WatermarkTemplateId.B2_PALETTE_BAR,
             enabledFields = WatermarkField.defaultFor(WatermarkTemplateId.B2_PALETTE_BAR) + WatermarkField.TIME,
             signature = "Lin Xizhe",
+            a4Crop = A4AspectCrop.SQUARE_1X1,
+            textColor = WatermarkTextColorOption.ANTIQUE_GOLD,
         )
         VoraExportFramePrefs.saveLastWatermark(store, chosen)
         assertEquals(chosen, VoraExportFramePrefs.readLastWatermark(store))

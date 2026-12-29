@@ -34,6 +34,7 @@
     <!-- About -->
     <string name="screen_about_title">About</string>
     <string name="screen_about_version">Version %1$s (%2$d)</string>
+    <string name="screen_about_version_author">Version %1$s (%2$d) · by Grayson Lin</string>
     <string name="screen_about_tagline">Spectral film simulation on your phone — film modeling powered by spektrafilm.</string>
     <string name="screen_about_dedication_heading">Dedication</string>
     <string name="screen_about_thanks_heading">Thanks</string>
@@ -43,6 +44,8 @@
     <string name="screen_link_instagram" translatable="false">Instagram</string>
     <string name="screen_link_youtube" translatable="false">YouTube</string>
     <string name="screen_about_license_heading">License &amp; source</string>
+    <string name="screen_about_open_source_license_heading">Open-source &amp; license</string>
+    <string name="screen_about_view_source_code">View source code</string>
     <string name="screen_about_license_body">App code is free software released under GPL-3.0-only.</string>
     <string name="screen_about_reuse_heading">Using this code</string>
     <string name="screen_about_reuse_body">You may reuse this code, including commercially, under GPL-3.0-only — your work is then GPLv3 too and you must offer its source. One notice must be preserved and shown to your users (a required attribution under GPLv3 section 7(b)):</string>
@@ -167,19 +170,20 @@
     <string name="screen_settings_title">Settings</string>
     <string name="screen_settings_appearance">Appearance</string>
     <string name="screen_settings_theme">Theme</string>
+    <string name="screen_settings_theme_system_short">System</string>
     <string name="screen_settings_dynamic_color">Material You colour</string>
-    <string name="screen_settings_dynamic_color_note">Derive the palette from your wallpaper. Off uses the built-in scheme.</string>
+    <string name="screen_settings_dynamic_color_note">Dynamic colours from wallpaper; off uses built-in</string>
     <string name="screen_settings_full_screen">Full screen editing</string>
-    <string name="screen_settings_full_screen_note">Hide the status and navigation bars while editing. Swipe in from an edge to show them.</string>
+    <string name="screen_settings_full_screen_note">Hide system bars while editing; swipe from edge</string>
     <string name="screen_settings_haptics">Haptic feedback</string>
-    <string name="screen_settings_haptics_note">Linear-motor tactile detents for single-dial scrubbing, lens/aspect switching, and shutter release.</string>
+    <string name="screen_settings_haptics_note">Dial, lens switch &amp; shutter haptics</string>
     <string name="screen_settings_language">App language</string>
-    <string name="screen_settings_language_note">Current: %1$s. Opens the system language setting for this app.</string>
+    <string name="screen_settings_language_note">Current: %1$s · System settings</string>
     <string name="screen_settings_camera">Camera</string>
     <string name="screen_settings_camera_default_raw">Default to RAW (DNG)</string>
-    <string name="screen_settings_camera_default_raw_note">On: shoot DNG on RAW-capable lenses (non-RAW lenses fall back to JPG automatically). Off: shoot high-quality JPG on all lenses to save space.</string>
+    <string name="screen_settings_camera_default_raw_note">DNG when supported, otherwise JPG</string>
     <string name="screen_settings_volume_key_shutter">Volume key shutter</string>
-    <string name="screen_settings_volume_key_shutter_note">Press volume up or down in the camera viewfinder to release the shutter and suppress the system volume overlay.</string>
+    <string name="screen_settings_volume_key_shutter_note">Press volume keys to shoot</string>
     <string name="screen_settings_lens_calibration">Lens micro-calibration</string>
     <string name="screen_settings_lens_calibration_default_note">All lenses at zero offset (factory default).</string>
     <string name="screen_settings_lens_calibration_active_note">%1$d lens calibrated.</string>
@@ -200,22 +204,25 @@
     <string name="screen_settings_draft_size">Draft render size</string>
     <string name="screen_settings_draft_size_tip">Long edge of the fast frame drawn while a slider is being dragged, before the crisp render lands. Lower tracks your finger more closely; higher previews the final result more faithfully.</string>
     <string name="screen_settings_preview_auto">Auto preview size</string>
-    <string name="screen_settings_preview_auto_note">Chosen from this device\'s memory, processor and screen: %1$d px.</string>
-    <string name="screen_settings_preview_auto_off_note">Off: using the size below. Auto would choose %1$d px.</string>
+    <string name="screen_settings_preview_auto_note">Auto for this device (%1$d px)</string>
+    <string name="screen_settings_preview_auto_off_note">Manual below (auto %1$d px)</string>
     <string name="screen_settings_draft_auto">Auto draft size</string>
-    <string name="screen_settings_draft_auto_note">Starts at %1$d px and adjusts to how fast drafts render on this device.</string>
-    <string name="screen_settings_draft_auto_off_note">Off: using the size below. Auto would start at %1$d px.</string>
+    <string name="screen_settings_draft_auto_note">Adapts from %1$d px by speed</string>
+    <string name="screen_settings_draft_auto_off_note">Manual below (auto %1$d px)</string>
     <string name="screen_settings_default_film">Default film profile</string>
     <string name="screen_settings_default_print">Default print profile</string>
     <string name="screen_settings_export">Export</string>
+    <string name="screen_settings_export_storage">Export &amp; storage</string>
     <string name="screen_settings_export_format">Export format</string>
     <string name="screen_settings_jpeg_quality">JPEG quality</string>
     <string name="screen_settings_keep_gps">Preserve location (GPS)</string>
-    <string name="screen_settings_keep_gps_note">Off: strip GPS from exports (recommended). Other EXIF (camera, exposure, date) is always kept.</string>
+    <string name="screen_settings_keep_gps_note">Off strips GPS, keeps other EXIF</string>
     <string name="screen_settings_storage_heading">Storage</string>
     <string name="screen_settings_storage_management">Storage management</string>
-    <string name="screen_settings_storage_loading">Calculating storage usage…</string>
-    <string name="screen_settings_storage_summary_line">Originals %1$s · Preview cache %2$s</string>
+    <string name="screen_settings_always_show_festive">Always show festive frames</string>
+    <string name="screen_settings_always_show_festive_note">Show holiday frames year-round</string>
+    <string name="screen_settings_storage_loading">Calculating storage…</string>
+    <string name="screen_settings_storage_summary_line">Originals %1$s · Cache %2$s</string>
     <string name="screen_settings_storage_intro">Manage original negatives and rebuildable preview caches. Previews use lightweight lossy WebP compression with an automatic 300 MB LRU cap and can always be rebuilt losslessly from originals and Sidecar recipes.</string>
     <string name="screen_settings_storage_total_label">Managed storage</string>
     <string name="screen_settings_storage_lru_cap_badge">Auto LRU cap %1$s</string>
@@ -240,6 +247,12 @@
     <string name="screen_settings_update_check_failed">Couldn\'t check (no connection?).</string>
     <string name="screen_settings_update_available_tag">Update available: %1$s</string>
     <string name="screen_settings_up_to_date">Up to date (%1$s).</string>
+    <string name="screen_settings_update_auto_on_note">Daily GitHub version check</string>
+    <string name="screen_settings_update_auto_off_note">Auto-check off · Tap to check</string>
+    <string name="screen_settings_update_inline_up_to_date">Up to date</string>
+    <string name="screen_settings_update_inline_available">New version %1$s available</string>
+    <string name="screen_settings_update_inline_failed">Check failed, try again later</string>
+    <string name="screen_settings_update_inline_download">Download</string>
     <string name="screen_settings_check_updates">Check for updates</string>
     <string name="screen_settings_diagnostics_logs">Diagnostics &amp; logs</string>
     <string name="screen_settings_update_view">See what\'s new</string>
@@ -262,6 +275,7 @@
     <string name="update_failed_verify">The downloaded file isn\'t the expected release, so it was deleted. You can install it from the GitHub page instead.</string>
     <string name="update_failed_install">Android couldn\'t install the update. You can install it from the GitHub page instead.</string>
     <string name="screen_settings_help_heading">Help &amp; feedback</string>
+    <string name="screen_settings_feedback_issues">Feedback &amp; issues</string>
     <string name="screen_settings_view_issues">View issues</string>
     <string name="screen_settings_source">Source</string>
     <string name="screen_settings_show_onboarding">Show onboarding again</string>

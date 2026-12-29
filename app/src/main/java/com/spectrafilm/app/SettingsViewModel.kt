@@ -58,6 +58,10 @@ interface SettingsStore {
     var watermarkConfig: com.spectrafilm.app.watermark.WatermarkConfig
         get() = com.spectrafilm.app.watermark.WatermarkConfig.DEFAULT
         set(_) {}
+    /** Keep F-class festive watermark frames visible in the picker outside seasonal holiday windows. */
+    var alwaysShowFestiveWatermark: Boolean
+        get() = false
+        set(_) {}
 }
 
 internal data class SettingsUiState(
@@ -81,6 +85,7 @@ internal data class SettingsUiState(
     val exportQuality: Int,
     val keepGps: Boolean,
     val exportBorder: FilmBorder,
+    val alwaysShowFestiveWatermark: Boolean = false,
 ) {
     /** JPEG quality only means something for the JPEG-based formats. */
     val showsQuality: Boolean
@@ -118,6 +123,7 @@ internal sealed interface SettingsAction {
     data class SetKeepGps(val value: Boolean) : SettingsAction
     data class SetExportBorder(val value: FilmBorder) : SettingsAction
     data class SetExportFrame(val value: FrameLook) : SettingsAction
+    data class SetAlwaysShowFestiveWatermark(val value: Boolean) : SettingsAction
 }
 
 internal class SettingsViewModel(
@@ -165,6 +171,7 @@ internal class SettingsViewModel(
             is SettingsAction.SetKeepGps -> store.exportKeepGps = action.value
             is SettingsAction.SetExportBorder -> store.exportBorder = action.value
             is SettingsAction.SetExportFrame -> store.exportFrame = action.value
+            is SettingsAction.SetAlwaysShowFestiveWatermark -> store.alwaysShowFestiveWatermark = action.value
         }
         // Re-read rather than echo the action: the store clamps (quality 1..100, draft
         // 128..512), and the UI must show what was actually saved.
@@ -191,5 +198,6 @@ internal class SettingsViewModel(
         exportQuality = store.exportQuality,
         keepGps = store.exportKeepGps,
         exportBorder = store.exportBorder,
+        alwaysShowFestiveWatermark = store.alwaysShowFestiveWatermark,
     )
 }

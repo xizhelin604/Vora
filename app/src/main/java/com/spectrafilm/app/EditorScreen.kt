@@ -1576,6 +1576,7 @@ internal fun EditorScreen(
                     onParamsMutated = { liveCursorMutated = true },
                     onInteractingChange = { active -> interacting.value = active },
                     onShowMessage = { msg -> scope.showEditorMessage(snackbarHost, msg) },
+                    snackbarHost = snackbarHost,
                     frameCounterPosition = folderStrip?.takeIf {
                         it.currentIndex >= 0 && it.frames.size >= 2
                     }?.let { it.currentIndex + 1 },
@@ -1711,16 +1712,19 @@ internal fun EditorScreen(
                 setStatus = { status = it },
             )
 
-            // Smoked Liquid Glass status / export-saved capsule floated below the top bar so it
-            // never covers the 0.00 EV bottom dial or pro-mode bottom sliders.
-            SnackbarHost(
-                hostState = snackbarHost,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 64.dp, start = 16.dp, end = 16.dp),
-                snackbar = { data -> VoraSmokedGlassSnackbar(snackbarData = data) },
-            )
+            // In default darkroom mode, the slim liquid-glass snackbar capsule is hosted inside
+            // GrainDarkroomEditorBody right above the bottom Grain slider pill; Pro mode keeps a
+            // bottom-anchored fallback host above the bottom stage bar.
+            if (proMode) {
+                SnackbarHost(
+                    hostState = snackbarHost,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 84.dp, start = 16.dp, end = 16.dp),
+                    snackbar = { data -> VoraSmokedGlassSnackbar(snackbarData = data) },
+                )
+            }
 
             if (proSaveCustomPresetOpen) {
                 val view = LocalView.current

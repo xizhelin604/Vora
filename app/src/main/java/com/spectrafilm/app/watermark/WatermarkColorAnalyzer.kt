@@ -13,6 +13,7 @@
 package com.spectrafilm.app.watermark
 
 import android.graphics.Bitmap
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -23,6 +24,10 @@ object WatermarkColorAnalyzer {
     /** Fixed sample long edge shared by both preview and full-res export for 100% parity. */
     const val SAMPLE_LONG_EDGE_PX = 120
     const val PALETTE_COUNT = 5
+    /** Maximum HSL lightness allowed for photo-sampled text ink on white/warm-white paper. */
+    const val SAMPLED_TEXT_MAX_LIGHTNESS = 0.45
+    private const val MIN_DOMINANT_CHROMA = 0.08
+    private const val MIN_DOMINANT_SATURATION = 0.14
     private const val MAX_CACHE_ENTRIES = 32
 
     private val cacheLock = Any()
@@ -32,6 +37,10 @@ object WatermarkColorAnalyzer {
     }
 
     fun getCached(key: String): WatermarkPhotoAnalysis? = synchronized(cacheLock) { cache[key] }
+
+    fun putCached(key: String, analysis: WatermarkPhotoAnalysis) {
+        synchronized(cacheLock) { cache[key] = analysis }
+    }
 
     fun clearCache() = synchronized(cacheLock) { cache.clear() }
 
@@ -82,13 +91,16 @@ object WatermarkColorAnalyzer {
         if (pixels.isEmpty() || width <= 0 || height <= 0 || pixels.size < width * height) {
             return WatermarkPhotoAnalysis.FALLBACK
         }
-        val palette = extractPaletteMedianCut(pixels, PALETTE_COUNT)
+        val weightedPalette = extractWeightedPaletteMedianCut(pixels, PALETTE_COUNT)
+        val palette = weightedPalette.map { it.first }
+        val sampledText = extractSampledTextColor(weightedPalette)
         val (avgLuma, useDark, needsScrim) = analyzeBottomStrip(pixels, width, height)
         return WatermarkPhotoAnalysis(
             palette = palette,
             bottomStripLuminance = avgLuma,
             useDarkOverlayText = useDark,
             needsOverlayScrim = needsScrim,
+            sampledTextColor = sampledText,
         )
     }
 
@@ -104,7 +116,14 @@ object WatermarkColorAnalyzer {
      * Deterministic MedianCut quantization producing exactly [count] sRGB colours sorted by
      * perceived luminance from brightest to darkest (descending).
      */
-    fun extractPaletteMedianCut(pixels: IntArray, count: Int = PALETTE_COUNT): List<Int> {
+    fun extractPaletteMedianCut(pixels: IntArray, count: Int = PALETTE_COUNT): List<Int> =
+        extractWeightedPaletteMedianCut(pixels, count).map { it.first }
+
+    /**
+     * Internal MedianCut returning `(argb, bucketPixelCount)` pairs sorted brightest-to-darkest
+     * so dominant photo-sampled ink colour can reuse the exact same MedianCut clusters.
+     */
+    private fun extractWeightedPaletteMedianCut(pixels: IntArray, count: Int): List<Pair<Int, Int>> {
         require(count > 0)
         // Filter opaque/near-opaque pixels and pack as 0x00RRGGBB for deterministic sorting.
         val opaque = IntArray(pixels.size)
@@ -114,7 +133,7 @@ object WatermarkColorAnalyzer {
                 opaque[n++] = argb and 0x00FFFFFF
             }
         }
-        if (n == 0) return WatermarkPhotoAnalysis.FALLBACK.palette.take(count)
+        if (n == 0) return WatermarkPhotoAnalysis.FALLBACK.palette.take(count).map { it to 1 }
 
         data class Bucket(val start: Int, val end: Int) {
             val size: Int get() = end - start
@@ -163,7 +182,7 @@ object WatermarkColorAnalyzer {
                 if (b.size < 2 || b.maxRange == 0) continue
                 val score = b.priorityScore()
                 if (score > bestScore + 1e-9 ||
-                    (kotlin.math.abs(score - bestScore) <= 1e-9 && bestIdx >= 0 && b.start < buckets[bestIdx].start)
+                    (abs(score - bestScore) <= 1e-9 && bestIdx >= 0 && b.start < buckets[bestIdx].start)
                 ) {
                     bestScore = score
                     bestIdx = i
@@ -177,7 +196,7 @@ object WatermarkColorAnalyzer {
             buckets.add(Bucket(mid, target.end))
         }
 
-        val colors = ArrayList<Int>(count)
+        val colors = ArrayList<Pair<Int, Int>>(count)
         for (b in buckets) {
             var sumR = 0L
             var sumG = 0L
@@ -192,17 +211,104 @@ object WatermarkColorAnalyzer {
             val r = (sumR / sz).roundToInt().coerceIn(0, 255)
             val g = (sumG / sz).roundToInt().coerceIn(0, 255)
             val bl = (sumB / sz).roundToInt().coerceIn(0, 255)
-            colors.add((0xFF shl 24) or (r shl 16) or (g shl 8) or bl)
+            colors.add(((0xFF shl 24) or (r shl 16) or (g shl 8) or bl) to b.size)
         }
         // If an image is flat / has fewer than [count] distinct buckets, pad deterministically.
         while (colors.size < count) {
-            colors.add(colors.last())
+            colors.add(colors.last().first to 0)
         }
         // Sort brightest to darkest by perceived luminance (Rec.709), deterministic tie-break by ARGB.
         return colors.sortedWith(
-            compareByDescending<Int> { perceivedLuminance255(it) }
-                .thenByDescending { it and 0x00FFFFFF },
+            compareByDescending<Pair<Int, Int>> { perceivedLuminance255(it.first) }
+                .thenByDescending { it.first and 0x00FFFFFF },
         )
+    }
+
+    /**
+     * Picks the dominant chromatic colour from MedianCut clusters and darkens it in HSL so
+     * `L <= 0.45` for crisp readability on white/warm-white paper. Falls back to Ink Black
+     * (`#1A1917`) when the photo is monochrome / neutral grayscale / lacks a clear dominant hue.
+     */
+    fun extractSampledTextColor(weightedPalette: List<Pair<Int, Int>>): Int {
+        var bestArgb: Int? = null
+        var bestScore = -1.0
+        for ((argb, weight) in weightedPalette) {
+            if (weight <= 0) continue
+            val r = ((argb shr 16) and 0xFF) / 255.0
+            val g = ((argb shr 8) and 0xFF) / 255.0
+            val b = (argb and 0xFF) / 255.0
+            val cMax = max(r, max(g, b))
+            val cMin = min(r, min(g, b))
+            val chroma = cMax - cMin
+            val (_, sat, light) = rgbToHsl(argb)
+            if (chroma < MIN_DOMINANT_CHROMA || sat < MIN_DOMINANT_SATURATION) continue
+            if (light < 0.06 || light > 0.94) continue
+            val score = chroma * (0.4 + 0.6 * sat) * sqrt(weight.toDouble())
+            if (score > bestScore + 1e-9 ||
+                (abs(score - bestScore) <= 1e-9 && bestArgb != null && (argb and 0x00FFFFFF) > (bestArgb and 0x00FFFFFF))
+            ) {
+                bestScore = score
+                bestArgb = argb
+            }
+        }
+        val winner = bestArgb ?: return WatermarkPaletteTokens.INK_PRIMARY
+        return darkenForPaperInk(winner, SAMPLED_TEXT_MAX_LIGHTNESS)
+    }
+
+    /** Converts opaque sRGB [argb] to HSL `(H in [0, 360), S in [0, 1], L in [0, 1])`. */
+    fun rgbToHsl(argb: Int): Triple<Double, Double, Double> {
+        val r = ((argb shr 16) and 0xFF) / 255.0
+        val g = ((argb shr 8) and 0xFF) / 255.0
+        val b = (argb and 0xFF) / 255.0
+        val cMax = max(r, max(g, b))
+        val cMin = min(r, min(g, b))
+        val delta = cMax - cMin
+        val l = (cMax + cMin) / 2.0
+        if (delta <= 1e-9) return Triple(0.0, 0.0, l)
+        val s = (delta / (1.0 - abs(2.0 * l - 1.0))).coerceIn(0.0, 1.0)
+        val hRaw = when (cMax) {
+            r -> ((g - b) / delta) % 6.0
+            g -> (b - r) / delta + 2.0
+            else -> (r - g) / delta + 4.0
+        } * 60.0
+        val h = if (hRaw < 0.0) hRaw + 360.0 else hRaw
+        return Triple(h, s, l)
+    }
+
+    /** Converts HSL `(H in [0, 360), S in [0, 1], L in [0, 1])` to opaque sRGB `0xFFRRGGBB`. */
+    fun hslToRgb(h: Double, s: Double, l: Double): Int {
+        val hh = ((h % 360.0) + 360.0) % 360.0
+        val ss = s.coerceIn(0.0, 1.0)
+        val ll = l.coerceIn(0.0, 1.0)
+        val c = (1.0 - abs(2.0 * ll - 1.0)) * ss
+        val x = c * (1.0 - abs((hh / 60.0) % 2.0 - 1.0))
+        val m = ll - c / 2.0
+        val (r1, g1, b1) = when {
+            hh < 60.0 -> Triple(c, x, 0.0)
+            hh < 120.0 -> Triple(x, c, 0.0)
+            hh < 180.0 -> Triple(0.0, c, x)
+            hh < 240.0 -> Triple(0.0, x, c)
+            hh < 300.0 -> Triple(x, 0.0, c)
+            else -> Triple(c, 0.0, x)
+        }
+        val r = ((r1 + m) * 255.0).roundToInt().coerceIn(0, 255)
+        val g = ((g1 + m) * 255.0).roundToInt().coerceIn(0, 255)
+        val b = ((b1 + m) * 255.0).roundToInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    /** Darkens [argb] in HSL so its resulting lightness strictly satisfies `L <= maxLightness`. */
+    fun darkenForPaperInk(argb: Int, maxLightness: Double = SAMPLED_TEXT_MAX_LIGHTNESS): Int {
+        val (h, s, l) = rgbToHsl(argb)
+        if (l <= maxLightness) return (0xFF shl 24) or (argb and 0x00FFFFFF)
+        var targetL = maxLightness
+        var result = hslToRgb(h, s, targetL)
+        // Guard against 8-bit channel rounding nudging L slightly above maxLightness.
+        while (rgbToHsl(result).third > maxLightness && targetL > 0.0) {
+            targetL = (targetL - 0.004).coerceAtLeast(0.0)
+            result = hslToRgb(h, s, targetL)
+        }
+        return result
     }
 
     /**

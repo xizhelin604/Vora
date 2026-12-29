@@ -463,7 +463,7 @@ internal fun startEditorExport(
                                         photo = sized,
                                         config = exportWatermark,
                                         metadata = wmMeta,
-                                        analysisCacheKey = exportSource?.contentSha256,
+                                        analysisCacheKey = exportSourceUri?.toString() ?: exportSource?.contentSha256,
                                     )?.bitmap?.also {
                                         previewCandidate = it
                                         runCatching { sized.recycle() }
@@ -660,7 +660,7 @@ internal fun startEditorExport(
                                         photo = sized,
                                         config = exportWatermark,
                                         metadata = wmMeta,
-                                        analysisCacheKey = exportSource?.contentSha256,
+                                        analysisCacheKey = exportSourceUri?.toString() ?: exportSource?.contentSha256,
                                     )
                                     borderLayout = wmRes?.layout?.toGainMapBorderLayoutOrNull(sized.width, sized.height)
                                     wmRes?.bitmap?.also {
