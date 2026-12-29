@@ -201,6 +201,15 @@ androidComponents {
     beforeVariants(selector().withBuildType("benchmarkRelease")) { variant ->
         variant.hostTests[com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
     }
+    onVariants(selector().withBuildType("release")) { variant ->
+        val vName = android.defaultConfig.versionName
+        val vCode = android.defaultConfig.versionCode
+        variant.outputs
+            .filterIsInstance<com.android.build.api.variant.impl.VariantOutputImpl>()
+            .forEach { output ->
+                output.outputFileName.set("Vora-v${vName}-${vCode}.apk")
+            }
+    }
     onVariants(selector().withBuildType("nonMinifiedRelease")) { variant ->
         variant.signingConfig.setConfig(android.signingConfigs.getByName("debug"))
     }

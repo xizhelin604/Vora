@@ -156,7 +156,7 @@ object AppUpdater {
     }
 
     /** The canonical APK name the release workflow uploads for [tag]. */
-    internal fun apkName(tag: String): String = "Spektrafilm-$tag.apk"
+    internal fun apkName(tag: String): String = "Vora-$tag.apk"
 
     /** The only URL an APK download may start from (redirects are UpdateDownloader's). */
     internal fun apkDownloadUrl(tag: String): String =

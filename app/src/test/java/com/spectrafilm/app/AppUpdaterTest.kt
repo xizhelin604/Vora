@@ -148,9 +148,9 @@ class AppUpdaterTest {
     fun theCanonicalApkAssetIsAccepted() {
         val info = response(body = withExtras(assets = listOf(apkAsset())))!!
         val apk = info.apk!!
-        assertEquals("Spektrafilm-v0.9.1.apk", apk.name)
+        assertEquals("Vora-v0.9.1.apk", apk.name)
         assertEquals(
-            "https://github.com/xizhelin604/Vora/releases/download/v0.9.1/Spektrafilm-v0.9.1.apk",
+            "https://github.com/xizhelin604/Vora/releases/download/v0.9.1/Vora-v0.9.1.apk",
             apk.downloadUrl,
         )
         assertEquals(21_341_655L, apk.sizeBytes)
@@ -160,28 +160,36 @@ class AppUpdaterTest {
             body = withExtras(
                 assets = listOf(
                     apkAsset(
-                        name = "Spektrafilm-v0.9.1-engine-boundary-androidTest.apk",
+                        name = "Vora-v0.9.1-engine-boundary-androidTest.apk",
                         url = "https://github.com/xizhelin604/Vora/releases/download/v0.9.1/" +
-                            "Spektrafilm-v0.9.1-engine-boundary-androidTest.apk",
+                            "Vora-v0.9.1-engine-boundary-androidTest.apk",
                     ),
                     apkAsset(),
                 ),
             ),
         )!!
-        assertEquals("Spektrafilm-v0.9.1.apk", withTestApk.apk!!.name)
+        assertEquals("Vora-v0.9.1.apk", withTestApk.apk!!.name)
         // A malformed digest is ignored, not trusted.
         assertNull(response(body = withExtras(assets = listOf(apkAsset(digest = "md5:abc"))))!!.apk!!.sha256)
+
+        // Verify v1.1.0-17 canonical Vora asset name & download URL.
+        assertEquals("Vora-v1.1.0-17.apk", AppUpdater.apkName("v1.1.0-17"))
+        assertEquals(
+            "https://github.com/xizhelin604/Vora/releases/download/v1.1.0-17/Vora-v1.1.0-17.apk",
+            AppUpdater.apkDownloadUrl("v1.1.0-17"),
+        )
     }
 
     @Test
     fun anApkAssetThatIsNotExactlyTheReleaseApkFallsBackToTheReleasePage() {
         val base = "https://github.com/xizhelin604/Vora/releases/download"
         val bad = listOf(
-            listOf(apkAsset(url = "https://evil.test/Spektrafilm-v0.9.1.apk")),
-            listOf(apkAsset(url = "http://github.com/xizhelin604/Vora/releases/download/v0.9.1/Spektrafilm-v0.9.1.apk")),
-            listOf(apkAsset(url = "$base/v9.9.9/Spektrafilm-v0.9.1.apk")),
-            listOf(apkAsset(url = "$base/v0.9.1/Spektrafilm-v0.9.1.apk?x=1")),
-            listOf(apkAsset(name = "Spektrafilm-v0.9.2.apk")),
+            listOf(apkAsset(url = "https://evil.test/Vora-v0.9.1.apk")),
+            listOf(apkAsset(url = "http://github.com/xizhelin604/Vora/releases/download/v0.9.1/Vora-v0.9.1.apk")),
+            listOf(apkAsset(url = "$base/v9.9.9/Vora-v0.9.1.apk")),
+            listOf(apkAsset(url = "$base/v0.9.1/Vora-v0.9.1.apk?x=1")),
+            listOf(apkAsset(name = "Vora-v0.9.2.apk")),
+            listOf(apkAsset(name = "Spektrafilm-v0.9.1.apk", url = "$base/v0.9.1/Spektrafilm-v0.9.1.apk")),
             listOf(apkAsset(size = 0)),
             listOf(apkAsset(size = AppUpdater.MAX_APK_BYTES + 1)),
             listOf(apkAsset(state = "starter")),
@@ -195,8 +203,8 @@ class AppUpdaterTest {
     }
 
     private fun apkAsset(
-        name: String = "Spektrafilm-v0.9.1.apk",
-        url: String = "https://github.com/xizhelin604/Vora/releases/download/v0.9.1/Spektrafilm-v0.9.1.apk",
+        name: String = "Vora-v0.9.1.apk",
+        url: String = "https://github.com/xizhelin604/Vora/releases/download/v0.9.1/Vora-v0.9.1.apk",
         size: Long = 21_341_655L,
         state: String = "uploaded",
         digest: String = "sha256:" + "a".repeat(64),
