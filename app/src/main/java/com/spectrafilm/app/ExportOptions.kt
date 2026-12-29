@@ -35,6 +35,9 @@ data class ExportOptions(
     val sharpen: OutputSharpen = OutputSharpen.NONE,
     /** Width, colour and aspect of the [border] frame (the Frame tab). */
     val frame: FrameLook = FrameLook(),
+    /** Vora paper-frame / watermark configuration (Bitmap formats only; NONE when unused). */
+    val watermark: com.spectrafilm.app.watermark.WatermarkConfig =
+        com.spectrafilm.app.watermark.WatermarkConfig.NONE,
 ) {
     /**
      * The border this export actually gets. 16-bit and scene-linear formats write the engine's
@@ -50,10 +53,25 @@ data class ExportOptions(
         if (format.isHighBitDepth() || format == ExportFormat.SCENE_LINEAR_TIFF) FrameSpec.NONE
         else FrameSpec(border, frame)
 
+    /** Effective Vora watermark config (stripped for 16-bit / scene-linear archival formats). */
+    fun effectiveWatermark(): com.spectrafilm.app.watermark.WatermarkConfig =
+        if (format.isHighBitDepth() || format == ExportFormat.SCENE_LINEAR_TIFF) {
+            com.spectrafilm.app.watermark.WatermarkConfig.NONE
+        } else {
+            watermark
+        }
+
     /** The frame as chosen, whether or not this format can carry it (the Frame tab edits this). */
     val frameSpec: FrameSpec get() = FrameSpec(border, frame)
 
     fun withFrame(spec: FrameSpec): ExportOptions = copy(border = spec.style, frame = spec.look)
+
+    fun withWatermark(config: com.spectrafilm.app.watermark.WatermarkConfig): ExportOptions =
+        copy(
+            border = FilmBorder.NONE,
+            frame = FrameLook(),
+            watermark = config,
+        )
 
     /**
      * Target long edge in px for a post-render downscale, or null = full resolution. 16-bit formats

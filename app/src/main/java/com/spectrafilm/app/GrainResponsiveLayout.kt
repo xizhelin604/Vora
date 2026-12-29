@@ -234,5 +234,8 @@ internal object GrainLayoutTestTags {
     const val EXPORT_FRAME_SHEET = "vora_export_frame_sheet"
     const val EXPORT_FRAME_PREVIEW = "vora_export_frame_preview"
     const val EXPORT_FRAME_STYLE_PREFIX = "vora_export_frame_style_"
+    const val EXPORT_WATERMARK_FIELD_PREFIX = "vora_export_watermark_field_"
+    const val EXPORT_WATERMARK_OMITTED_HINT = "vora_export_watermark_omitted_hint"
+    const val EXPORT_WATERMARK_D1_CROP_PREFIX = "vora_export_watermark_d1_crop_"
     const val EXPORT_FRAME_CONFIRM_BUTTON = "vora_export_frame_confirm_btn"
 }

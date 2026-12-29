@@ -356,6 +356,14 @@ class AppSettings private constructor(
             .getOrDefault(FrameLook())
         set(v) { store.edit { it[KEY_EXPORT_FRAME] = v.toJson().toString() } }
 
+    override var watermarkConfig: com.spectrafilm.app.watermark.WatermarkConfig
+        get() = runCatching {
+            store[KEY_WATERMARK_CONFIG]?.let {
+                com.spectrafilm.app.watermark.WatermarkConfig.fromJson(JSONObject(it))
+            }
+        }.getOrNull() ?: com.spectrafilm.app.watermark.WatermarkConfig.DEFAULT
+        set(v) { store.edit { it[KEY_WATERMARK_CONFIG] = v.toJson().toString() } }
+
     /** Whether saved settings have been read; see [SettingsDataStore.awaitLoaded]. */
     val isLoaded: Boolean get() = store.isLoaded
 
@@ -420,6 +428,7 @@ class AppSettings private constructor(
         private val KEY_EXPORT_BORDER = stringPreferencesKey("export_border")
         // New in DataStore only, like KEY_EXPORT_BORDER: not in MIGRATED_KEYS.
         private val KEY_EXPORT_FRAME = stringPreferencesKey("export_frame")
+        private val KEY_WATERMARK_CONFIG = stringPreferencesKey("vora_watermark_config")
         private val KEY_FULL_SCREEN = booleanPreferencesKey("full_screen_editing")
         private val KEY_HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         private val KEY_CAMERA_CAPTURE_FORMAT = stringPreferencesKey("camera_capture_format")

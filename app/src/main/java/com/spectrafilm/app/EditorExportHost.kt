@@ -141,43 +141,41 @@ internal fun EditorExportSheetHost(
         LaunchedEffect(Unit) {
             if (!syncedFromSettings) {
                 syncedFromSettings = true
-                val lastFrame = VoraExportFramePrefs.readLastFrame(settings)
+                val lastWatermark = VoraExportFramePrefs.readLastWatermark(settings)
                 val synced = exportVm.current.options.copy(
                     format = settings.exportFormat,
                     jpegQuality = settings.exportQuality,
                     size = ExportSize.FULL,
                     customName = "",
-                    border = lastFrame.style,
-                    frame = lastFrame.look,
+                    border = FilmBorder.NONE,
+                    frame = FrameLook(),
+                    watermark = lastWatermark,
                 )
                 exportVm.onAction(ExportAction.SetOptions(synced))
                 exportVm.onAction(ExportAction.SetKeepGps(settings.exportKeepGps))
             }
         }
-        val frameCaption = rememberVoraFrameCaption(
-            look = exportUi.options.frame,
+        val photoMetadata = rememberVoraWatermarkMetadata(
             sourceUri = sourceUri,
             filmProfile = state.filmProfile,
             sidecarMetadata = state.sourceCameraMetadata,
             presetId = state.grainPresetId,
         )
         VoraExportFrameSheet(
-            spec = exportUi.options.frameSpec,
-            onSpecChange = { nextSpec ->
-                exportVm.onAction(ExportAction.SetOptions(exportUi.options.withFrame(nextSpec)))
+            config = exportUi.options.watermark,
+            onConfigChange = { nextConfig ->
+                exportVm.onAction(ExportAction.SetOptions(exportUi.options.withWatermark(nextConfig)))
             },
             previewBitmap = preview,
-            frameCaption = frameCaption,
-            captionKnown = true,
+            photoMetadata = photoMetadata,
             exportFormat = exportUi.options.format,
             batchCount = 1,
-            onConfirmExport = { chosenSpec ->
-                exportVm.onAction(ExportAction.SetOptions(exportUi.options.withFrame(chosenSpec)))
-                VoraExportFramePrefs.saveLastFrame(settings, chosenSpec)
+            onConfirmExport = { chosenConfig ->
+                exportVm.onAction(ExportAction.SetOptions(exportUi.options.withWatermark(chosenConfig)))
+                VoraExportFramePrefs.saveLastWatermark(settings, chosenConfig)
                 exportAskingNotificationsOnce { launchEditorExport(exportPresets) }
             },
             onDismiss = { exportVm.onAction(ExportAction.CloseSheet) },
-            defaultEdgeLabel = GrainFilmLibrary.exportStripEdgeLabel(state.grainPresetId),
         )
     } else if (exportUi.sheetOpen) {
         val exportPresets by exportPresetVm.uiState.collectAsStateWithLifecycle()

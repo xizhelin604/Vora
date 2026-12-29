@@ -1,15 +1,20 @@
 /*
- * Spektrafilm for Android — Vora darkroom Liquid Glass export frame confirmation sheet. GPLv3.
+ * Spektrafilm for Android — Vora darkroom Watermark & Paper-Frame export sheet. GPLv3.
  * Film modeling powered by spektrafilm.
  *
  * Shared pre-export bottom sheet invoked from both:
  *   1. Darkroom Editor top-bar Export button (single photo -> `导出`)
  *   2. Lightbox multi-select bottom bar `导出` (batch -> `批量导出 (N 张)`)
  *
- * Strictly reuses the existing [FilmBorder] enum, [FrameLook]/[FrameSpec] models,
- * [FilmBorderGeometry] layout math, [FilmBorderRenderer] painter, [FrameCaptions] EXIF wording,
- * and [AppSettings.exportBorder] / [AppSettings.exportFrame] DataStore persistence — zero
- * duplicated border styles or rendering logic.
+ * Features:
+ *   - 5 grouped categories × 9 curated templates (+ No Watermark option), each card rendered
+ *     asynchronously from ONE shared 420px-short-edge thumbnail and ONE cached 120px palette /
+ *     luminance analysis (zero jank, zero full-res scanning).
+ *   - 14 multi-select field chips with live overflow feedback (`空间不足未显示`), never silently
+ *     dropping fields.
+ *   - Contextual quick inputs for Signature, offline manual Location, and optional D1 6×6 / 6×7
+ *     export-only center crop.
+ *   - Single layout truth ([WatermarkLayoutEngine.layout]) shared verbatim with full-res export.
  */
 package com.spectrafilm.app
 
@@ -24,8 +29,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,20 +53,19 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,10 +73,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -77,20 +84,25 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.spectrafilm.app.camera.CaptureFilmRoll
+import com.spectrafilm.app.watermark.D1AspectCrop
+import com.spectrafilm.app.watermark.WatermarkCategory
+import com.spectrafilm.app.watermark.WatermarkColorAnalyzer
+import com.spectrafilm.app.watermark.WatermarkConfig
+import com.spectrafilm.app.watermark.WatermarkField
+import com.spectrafilm.app.watermark.WatermarkLayout
+import com.spectrafilm.app.watermark.WatermarkMetadataFormatter
+import com.spectrafilm.app.watermark.WatermarkPhotoAnalysis
+import com.spectrafilm.app.watermark.WatermarkPhotoMetadata
+import com.spectrafilm.app.watermark.WatermarkPreviewCache
+import com.spectrafilm.app.watermark.WatermarkRenderResult
+import com.spectrafilm.app.watermark.WatermarkRenderer
+import com.spectrafilm.app.watermark.WatermarkTemplateId
 import kotlinx.coroutines.withContext
-import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.roundToInt
-
-/** Long edge for the lightweight framed preview in [VoraExportFrameSheet]. */
-private const val SHEET_PREVIEW_EDGE = 640
-
-/** Long edge for each built-in style's mini thumbnail in the horizontal strip. */
-private const val SHEET_STYLE_THUMB_EDGE = 144
 
 /**
  * Persistence and bitmap framing helpers shared between Editor and Lightbox exports.
- * Pure against [SettingsStore] so unit tests can verify last-used frame memory directly.
+ * Pure against [SettingsStore] so unit tests can verify last-used watermark/frame memory directly.
  */
 internal object VoraExportFramePrefs {
     fun readLastFrame(store: SettingsStore): FrameSpec =
@@ -101,11 +113,13 @@ internal object VoraExportFramePrefs {
         store.exportFrame = spec.look
     }
 
-    /**
-     * Applies [spec] around [photo] via [FilmBorderGeometry] + [FilmBorderRenderer].
-     * Returns `(photo, null)` when no border/caption/aspect padding is active; otherwise returns
-     * `(framedBitmap, layout)` without recycling [photo] (the caller owns lifecycle & recycle).
-     */
+    fun readLastWatermark(store: SettingsStore): WatermarkConfig = store.watermarkConfig
+
+    fun saveLastWatermark(store: SettingsStore, config: WatermarkConfig) {
+        store.watermarkConfig = config
+    }
+
+    /** Legacy [FilmBorder] framing helper preserved for Pro-mode compatibility. */
     fun applyFrame(
         photo: Bitmap,
         spec: FrameSpec,
@@ -125,30 +139,55 @@ internal object VoraExportFramePrefs {
         val framed = FilmBorderRenderer.render(photo, layout)
         return framed to layout
     }
+
+    /** Applies Vora watermark [config] around/onto [photo] without recycling [photo]. */
+    fun applyWatermark(
+        context: android.content.Context?,
+        photo: Bitmap,
+        config: WatermarkConfig,
+        metadata: WatermarkPhotoMetadata,
+        analysisCacheKey: String? = null,
+    ): Pair<Bitmap, WatermarkLayout?> {
+        if (config.isNone) return photo to null
+        val rendered = WatermarkRenderer.render(
+            context = context,
+            photo = photo,
+            config = config,
+            metadata = metadata,
+            analysisCacheKey = analysisCacheKey,
+        ) ?: return photo to null
+        return rendered.bitmap to rendered.layout
+    }
 }
 
 /**
- * Computes the exact caption text [FrameCaptions] will stamp for [sourceUri], honoring both
- * source EXIF and Vora Sidecar camera metadata (including external RAW authenticity guard).
+ * Reads authentic EXIF + Sidecar camera metadata, film stock display name, and genuine Lightbox
+ * sequence number (never fabricated) for the watermark picker preview.
  */
 @Composable
-internal fun rememberVoraFrameCaption(
-    look: FrameLook,
+internal fun rememberVoraWatermarkMetadata(
     sourceUri: Uri?,
     filmProfile: String,
     sidecarMetadata: SourceCameraMetadata? = null,
     presetId: String = "",
-): String? {
+    lightboxRecordId: String? = null,
+): WatermarkPhotoMetadata {
     val context = LocalContext.current
     val dispatchers = rememberAppDispatchers()
-    val needsExif = look.caption == CaptionKind.SHOT_INFO || look.caption == CaptionKind.DATE
-    val tags by produceState(emptyMap<String, String>(), sourceUri, needsExif, sidecarMetadata) {
-        value = if (sourceUri == null || !needsExif) {
-            emptyMap()
-        } else {
+    val stockName = remember(filmProfile, presetId) {
+        GrainFilmLibrary.exportWatermarkStockName(context.applicationContext, filmProfile, presetId)
+    }
+    val metadata by produceState(
+        initialValue = WatermarkPhotoMetadata(filmName = stockName),
+        sourceUri,
+        stockName,
+        sidecarMetadata,
+        lightboxRecordId,
+    ) {
+        value = withContext(dispatchers.io) {
             val savedMeta = sidecarMetadata?.takeUnless { it.isEmpty }
             val overrideOptical = savedMeta != null && !GrainScaleNormalizer.isExternalCameraSource(savedMeta)
-            withContext(dispatchers.io) {
+            val tags = if (sourceUri != null) {
                 readSourceExif(
                     ctx = context.applicationContext,
                     sourceUri = sourceUri,
@@ -156,40 +195,147 @@ internal fun rememberVoraFrameCaption(
                     sidecarMetadata = savedMeta,
                     overrideOpticalTags = overrideOptical,
                 ).tags
+            } else {
+                savedMeta?.toExifTags().orEmpty()
             }
+            val rollFrameNum = when {
+                !lightboxRecordId.isNullOrBlank() ->
+                    CaptureFilmRoll.frameNumberForId(context.applicationContext, lightboxRecordId)
+                sourceUri != null ->
+                    CaptureFilmRoll.frameNumberForSourceUri(context.applicationContext, sourceUri.toString())
+                else -> null
+            }
+            WatermarkMetadataFormatter.fromExifTags(
+                tags = tags,
+                filmName = stockName,
+                lightboxFrameNumber = rollFrameNum,
+            )
         }
     }
-    val stock = remember(filmProfile, presetId, look.caption) {
-        if (look.caption == CaptionKind.FILM_STOCK) {
-            GrainFilmLibrary.exportWatermarkStockName(context, filmProfile, presetId)
-        } else null
-    }
-    return FrameCaptions.text(look, tags, stock)
+    return metadata
 }
 
 /**
- * Darkroom Liquid Glass bottom confirmation sheet for picking a built-in [FilmBorder] +
- * existing [FrameLook] options before single-photo or batch export.
+ * Shared prepared preview asset for the picker: ONE downscaled 420px-short-edge thumbnail and
+ * ONE cached 120px palette/luminance analysis reused across the stage and all 9 style cards.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+private data class SharedPickerPreviewSource(
+    val key: String,
+    val thumb: Bitmap,
+    val analysis: WatermarkPhotoAnalysis,
+)
+
+@Composable
+private fun rememberSharedPickerPreviewSource(
+    previewBitmap: Bitmap?,
+): SharedPickerPreviewSource? {
+    val dispatchers = rememberAppDispatchers()
+    var prepared by remember { mutableStateOf<SharedPickerPreviewSource?>(null) }
+
+    LaunchedEffect(previewBitmap) {
+        val next = withContext(dispatchers.default) {
+            val src = previewBitmap ?: return@withContext null
+            acquirePreviewLease(src)?.use { lease ->
+                val bmp = lease.value
+                if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return@use null
+                val key = "${System.identityHashCode(bmp)}_${bmp.width}x${bmp.height}_${bmp.generationId}"
+                val thumb = WatermarkRenderer.createSharedPickerThumb(
+                    source = bmp,
+                    targetShortEdgePx = WatermarkRenderer.PICKER_SHARED_SHORT_EDGE_PX,
+                )
+                val analysis = WatermarkColorAnalyzer.analyzeBitmap(thumb, cacheKey = key)
+                SharedPickerPreviewSource(key = key, thumb = thumb, analysis = analysis)
+            }
+        }
+        val old = prepared
+        prepared = next
+        if (old != null && old.thumb !== next?.thumb && old.thumb !== previewBitmap && !old.thumb.isRecycled) {
+            old.thumb.recycle()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val current = prepared
+            if (current != null && current.thumb !== previewBitmap && !current.thumb.isRecycled) {
+                current.thumb.recycle()
+            }
+        }
+    }
+    return prepared
+}
+
+@Composable
+private fun rememberRenderedWatermarkCard(
+    source: SharedPickerPreviewSource?,
+    config: WatermarkConfig,
+    metadata: WatermarkPhotoMetadata,
+): WatermarkRenderResult? {
+    val context = LocalContext.current
+    val dispatchers = rememberAppDispatchers()
+    val cacheKey = remember(source?.key, config, metadata) {
+        if (source == null || config.isNone) null
+        else "${source.key}|${config.cacheKey()}|${metadata.cacheKey()}"
+    }
+    var result by remember(cacheKey) {
+        mutableStateOf(cacheKey?.let(WatermarkPreviewCache::get))
+    }
+    LaunchedEffect(source, config, metadata, cacheKey) {
+        if (source == null || config.isNone || cacheKey == null) {
+            result = null
+            return@LaunchedEffect
+        }
+        WatermarkPreviewCache.get(cacheKey)?.let { cached ->
+            result = cached
+            return@LaunchedEffect
+        }
+        val rendered = withContext(dispatchers.default) {
+            if (source.thumb.isRecycled) return@withContext null
+            runCatching {
+                WatermarkRenderer.render(
+                    context = context.applicationContext,
+                    photo = source.thumb,
+                    config = config,
+                    metadata = metadata,
+                    analysisCacheKey = source.key,
+                    precomputedAnalysis = source.analysis,
+                )
+            }.getOrNull()
+        }
+        if (rendered != null) {
+            WatermarkPreviewCache.put(cacheKey, rendered)
+        }
+        result = rendered
+    }
+    return result
+}
+
+/**
+ * Darkroom smoked-glass watermark & paper-frame confirmation sheet for single-photo and batch export.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun VoraExportFrameSheet(
-    spec: FrameSpec,
-    onSpecChange: (FrameSpec) -> Unit,
+    config: WatermarkConfig,
+    onConfigChange: (WatermarkConfig) -> Unit,
     previewBitmap: Bitmap?,
-    frameCaption: String?,
-    captionKnown: Boolean,
+    photoMetadata: WatermarkPhotoMetadata,
     exportFormat: ExportFormat,
     batchCount: Int = 1,
-    onConfirmExport: (FrameSpec) -> Unit,
+    onConfirmExport: (WatermarkConfig) -> Unit,
     onDismiss: () -> Unit,
     inSheet: Boolean = true,
-    defaultEdgeLabel: String? = null,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val isBatch = batchCount > 1
     val framelessFormat = exportFormat.isHighBitDepth() || exportFormat == ExportFormat.SCENE_LINEAR_TIFF
+    val effectiveConfig = if (framelessFormat) WatermarkConfig.NONE else config
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val sharedSource = rememberSharedPickerPreviewSource(previewBitmap)
+    val activeRender = rememberRenderedWatermarkCard(sharedSource, effectiveConfig, photoMetadata)
+    val omittedFields = activeRender?.layout?.omittedFields.orEmpty()
 
     val sheetContent: @Composable () -> Unit = {
         Column(
@@ -248,26 +394,26 @@ internal fun VoraExportFrameSheet(
                 }
             }
 
-            // --- Lightweight Framed Preview Card ---
-            VoraFramedPreviewStage(
+            // --- Live Watermark Preview Stage ---
+            VoraWatermarkPreviewStage(
+                sharedSource = sharedSource,
                 previewBitmap = previewBitmap,
-                spec = if (framelessFormat) FrameSpec.NONE else spec,
-                frameCaption = if (framelessFormat) null else frameCaption,
-                defaultEdgeLabel = if (framelessFormat) null else defaultEdgeLabel,
+                rendered = activeRender,
+                config = effectiveConfig,
                 batchCount = batchCount,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // --- Scrollable Built-in FilmBorder & FrameLook Options ---
+            // --- Scrollable 5-Category Grouped Style Cards + Field Chips + Contextual Inputs ---
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .heightIn(max = 320.dp)
+                    .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 14.dp),
@@ -290,40 +436,189 @@ internal fun VoraExportFrameSheet(
                     }
                 }
 
-                // 1. All built-in FilmBorder styles (NONE + 8 built-in styles)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DarkroomSectionHeading(stringResource(R.string.frame_style))
-                    VoraBorderStyleRow(
-                        spec = spec,
+                // Quick "No Watermark" option pill row
+                ProvideGrainHudDensity {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectableGroup(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        val noneSelected = config.isNone
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (noneSelected) SpektraBrand.cameraRawBadgeBg else SpektraBrand.lightboxSurface,
+                            border = BorderStroke(
+                                width = if (noneSelected) 1.dp else 0.75.dp,
+                                color = if (noneSelected) SpektraBrand.cameraAccentAmber else SpektraBrand.lightboxBorder,
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .selectable(
+                                    selected = noneSelected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        GrainHaptics.detentTick(context)
+                                        onConfigChange(config.withTemplate(WatermarkTemplateId.NONE))
+                                    },
+                                )
+                                .testTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}${WatermarkTemplateId.NONE.name}"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.watermark_style_none),
+                                    color = if (noneSelected) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.82f),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (noneSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                )
+                                if (noneSelected) {
+                                    Text(
+                                        text = stringResource(R.string.watermark_badge_in_use),
+                                        color = SpektraBrand.onCanvasSelected,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(SpektraBrand.cameraAccentAmber)
+                                            .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Five grouped template categories (9 styles total)
+                WatermarkCategory.entries.forEach { category ->
+                    val templates = remember(category) { WatermarkTemplateId.byCategory(category) }
+                    WatermarkCategoryGroupSection(
+                        category = category,
+                        templates = templates,
+                        selectedTemplate = config.templateId,
+                        baseConfig = config,
+                        sharedSource = sharedSource,
                         previewBitmap = previewBitmap,
-                        onSelect = { style ->
+                        metadata = photoMetadata,
+                        onSelectTemplate = { tpl ->
                             GrainHaptics.detentTick(context)
-                            onSpecChange(spec.copy(style = style))
+                            onConfigChange(config.withTemplate(tpl))
                         },
                     )
                 }
 
-                // 2. Existing Caption / EXIF switches (paper styles & NONE) OR Strip edge markings
-                if (spec.style.isStrip) {
-                    VoraStripMarkingControls(
-                        spec = spec,
-                        defaultEdgeLabel = defaultEdgeLabel,
-                        onSpecChange = onSpecChange,
-                    )
-                } else {
-                    VoraCaptionControls(
-                        spec = spec,
-                        caption = frameCaption,
-                        captionKnown = captionKnown,
-                        onSpecChange = onSpecChange,
-                    )
-                }
+                // Multi-select field chips (when a watermark style is active)
+                if (!config.isNone) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DarkroomSectionHeading(stringResource(R.string.watermark_section_fields))
+                        ProvideGrainHudDensity {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                WatermarkField.entries.forEach { field ->
+                                    val checked = config.isEnabled(field)
+                                    val omitted = field in omittedFields
+                                    val paletteInactive = field == WatermarkField.PALETTE && !config.templateId.usesPalette
+                                    WatermarkFieldChip(
+                                        field = field,
+                                        checked = checked,
+                                        omitted = omitted,
+                                        paletteInactive = paletteInactive,
+                                        onToggle = {
+                                            GrainHaptics.detentTick(context)
+                                            onConfigChange(config.toggleField(field))
+                                        },
+                                    )
+                                }
+                            }
+                        }
 
-                // 3. Existing FrameLook details: width, colour, aspect padding
-                VoraFrameDetailControls(
-                    spec = spec,
-                    onSpecChange = onSpecChange,
-                )
+                        if (omittedFields.isNotEmpty()) {
+                            val omittedNames = omittedFields.joinToString("、") { field ->
+                                resources.getString(field.labelRes)
+                            }
+                            Text(
+                                text = stringResource(R.string.watermark_field_omitted_hint, omittedNames),
+                                color = SpektraBrand.onCanvas.copy(alpha = 0.54f),
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                modifier = Modifier.testTag(GrainLayoutTestTags.EXPORT_WATERMARK_OMITTED_HINT),
+                            )
+                        }
+                    }
+
+                    // Contextual quick input: Signature (C1 or when Signature field is toggled on)
+                    if (config.templateId == WatermarkTemplateId.C1_SIGNATURE_CENTER ||
+                        config.isEnabled(WatermarkField.SIGNATURE)
+                    ) {
+                        DarkroomTextField(
+                            value = config.signature,
+                            onValueChange = { raw ->
+                                val cleaned = raw.replace('\n', ' ').take(WatermarkConfig.SIGNATURE_MAX_CHARS)
+                                onConfigChange(config.copy(signature = cleaned))
+                            },
+                            label = stringResource(R.string.watermark_signature_label),
+                            placeholder = stringResource(R.string.watermark_signature_placeholder),
+                            supportingText = "${config.signature.length} / ${WatermarkConfig.SIGNATURE_MAX_CHARS}",
+                        )
+                    }
+
+                    // Contextual quick input: Manual offline Location (when Location chip is checked)
+                    if (config.isEnabled(WatermarkField.LOCATION)) {
+                        DarkroomTextField(
+                            value = config.customLocation,
+                            onValueChange = { raw ->
+                                val cleaned = raw.replace('\n', ' ').take(WatermarkConfig.LOCATION_MAX_CHARS)
+                                onConfigChange(config.copy(customLocation = cleaned))
+                            },
+                            label = stringResource(R.string.watermark_location_label),
+                            placeholder = photoMetadata.exifLocationText
+                                ?: stringResource(R.string.watermark_location_placeholder),
+                            supportingText = null,
+                        )
+                    }
+
+                    // Contextual D1 explicit export aspect crop toggle (default ORIGINAL, never silent)
+                    if (config.templateId == WatermarkTemplateId.D1_MEDIUM_FORMAT) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            DarkroomSectionHeading(stringResource(R.string.watermark_d1_crop_title))
+                            ProvideGrainHudDensity {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .selectableGroup(),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    D1AspectCrop.entries.forEach { crop ->
+                                        DarkroomChoicePill(
+                                            label = stringResource(crop.labelRes),
+                                            selected = config.d1Crop == crop,
+                                            onClick = {
+                                                GrainHaptics.detentTick(context)
+                                                onConfigChange(config.copy(d1Crop = crop))
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("${GrainLayoutTestTags.EXPORT_WATERMARK_D1_CROP_PREFIX}${crop.name}"),
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = stringResource(R.string.watermark_d1_crop_note),
+                                color = SpektraBrand.onCanvas.copy(alpha = 0.48f),
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+                }
             }
 
             // --- Pinned Bottom Action Bar ---
@@ -336,7 +631,7 @@ internal fun VoraExportFrameSheet(
                 Surface(
                     onClick = {
                         GrainHaptics.detentTick(context)
-                        onConfirmExport(spec)
+                        onConfirmExport(config)
                     },
                     shape = RoundedCornerShape(16.dp),
                     color = SpektraBrand.cameraAccentAmber,
@@ -398,21 +693,25 @@ internal fun VoraExportFrameSheet(
 }
 
 @Composable
-private fun VoraFramedPreviewStage(
+private fun VoraWatermarkPreviewStage(
+    sharedSource: SharedPickerPreviewSource?,
     previewBitmap: Bitmap?,
-    spec: FrameSpec,
-    frameCaption: String?,
-    defaultEdgeLabel: String? = null,
+    rendered: WatermarkRenderResult?,
+    config: WatermarkConfig,
     batchCount: Int,
     modifier: Modifier = Modifier,
 ) {
-    val framed = rememberFramedPreview(previewBitmap, spec, SHEET_PREVIEW_EDGE, frameCaption, defaultEdgeLabel)
-    val bareLeased = previewBitmap?.takeUnless { it.isRecycled }?.let { rememberLeasedImage(it) }
-    val displayImage = if (spec.isNone) bareLeased else (framed?.asImageBitmap() ?: bareLeased)
+    val fallbackImage = sharedSource?.thumb?.takeUnless { it.isRecycled }?.asImageBitmap()
+        ?: previewBitmap?.takeUnless { it.isRecycled }?.let { rememberLeasedImage(it) }
+    val displayImage = if (config.isNone) {
+        fallbackImage
+    } else {
+        rendered?.bitmap?.takeUnless { it.isRecycled }?.asImageBitmap() ?: fallbackImage
+    }
 
     Box(
         modifier = modifier
-            .height(186.dp)
+            .height(192.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(SpektraBrand.canvasNearBlack)
             .border(0.75.dp, GrainGlassConfig.edgeOutline, RoundedCornerShape(18.dp))
@@ -424,7 +723,7 @@ private fun VoraFramedPreviewStage(
                 bitmap = displayImage,
                 contentDescription = stringResource(
                     R.string.tool_export_border_preview_cd,
-                    stringResource(spec.style.labelRes),
+                    stringResource(config.templateId.labelRes),
                 ),
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -433,7 +732,6 @@ private fun VoraFramedPreviewStage(
             )
         }
 
-        // Top-start batch preview pill ("第 1 / N 张预览")
         if (batchCount > 1) {
             ProvideGrainHudDensity {
                 VoraSmokedGlassSurface(
@@ -456,20 +754,19 @@ private fun VoraFramedPreviewStage(
             }
         }
 
-        // Bottom-end active style tag
         ProvideGrainHudDensity {
             VoraSmokedGlassSurface(
                 tier = VoraSmokedGlassTier.CAPSULE,
                 shape = CircleShape,
-                accentRimColor = if (spec.isNone) null else SpektraBrand.cameraAccentAmber,
+                accentRimColor = if (config.isNone) null else SpektraBrand.cameraAccentAmber,
                 shadowElevation = 4.dp,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(10.dp),
             ) {
                 Text(
-                    text = stringResource(spec.style.labelRes),
-                    color = if (spec.isNone) {
+                    text = stringResource(config.templateId.labelRes),
+                    color = if (config.isNone) {
                         SpektraBrand.onCanvas.copy(alpha = 0.78f)
                     } else {
                         SpektraBrand.cameraAccentAmber
@@ -485,162 +782,40 @@ private fun VoraFramedPreviewStage(
 }
 
 @Composable
-private fun VoraBorderStyleRow(
-    spec: FrameSpec,
+private fun WatermarkCategoryGroupSection(
+    category: WatermarkCategory,
+    templates: List<WatermarkTemplateId>,
+    selectedTemplate: WatermarkTemplateId,
+    baseConfig: WatermarkConfig,
+    sharedSource: SharedPickerPreviewSource?,
     previewBitmap: Bitmap?,
-    onSelect: (FilmBorder) -> Unit,
+    metadata: WatermarkPhotoMetadata,
+    onSelectTemplate: (WatermarkTemplateId) -> Unit,
 ) {
-    ProvideGrainHudDensity {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilmBorder.entries.forEach { style ->
-                val thumbSpec = FrameSpec(style, spec.look.copy(aspect = FrameAspect.ORIGINAL))
-                val thumb = rememberFramedPreview(previewBitmap, thumbSpec, SHEET_STYLE_THUMB_EDGE)
-                val selected = style == spec.style
-                val label = stringResource(style.labelRes)
-                Column(
-                    modifier = Modifier
-                        .width(74.dp)
-                        .then(
-                            if (selected) {
-                                Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(SpektraBrand.cameraRawBadgeBg)
-                                    .border(1.dp, SpektraBrand.cameraAccentAmber, RoundedCornerShape(14.dp))
-                            } else {
-                                Modifier.voraSmokedGlass(
-                                    tier = VoraSmokedGlassTier.INSET_CARD,
-                                    shape = RoundedCornerShape(14.dp),
-                                )
-                            },
-                        )
-                        .selectable(
-                            selected = selected,
-                            role = Role.RadioButton,
-                            onClick = { onSelect(style) },
-                        )
-                        .padding(horizontal = 4.dp, vertical = 6.dp)
-                        .testTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}${style.name}"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(58.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(SpektraBrand.canvasNearBlack),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val shown = if (style == FilmBorder.NONE) {
-                            previewBitmap?.takeUnless { it.isRecycled }?.let { rememberLeasedImage(it) }
-                        } else {
-                            thumb?.asImageBitmap()
-                        }
-                        if (shown != null) {
-                            Image(
-                                bitmap = shown,
-                                contentDescription = null,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(3.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        text = label,
-                        color = if (selected) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.82f),
-                        fontSize = 10.5.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 13.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VoraCaptionControls(
-    spec: FrameSpec,
-    caption: String?,
-    captionKnown: Boolean,
-    onSpecChange: (FrameSpec) -> Unit,
-) {
-    val context = LocalContext.current
-    val look = spec.look
-    fun update(next: FrameLook) = onSpecChange(spec.copy(look = next))
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        DarkroomSectionHeading(stringResource(R.string.frame_caption))
+    Column(
+        modifier = Modifier.testTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}group_${category.name}"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DarkroomSectionHeading(stringResource(category.labelRes))
         ProvideGrainHudDensity {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
                     .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                CaptionKind.entries.forEach { kind ->
-                    DarkroomChoicePill(
-                        label = stringResource(kind.labelRes),
-                        selected = look.caption == kind,
-                        onClick = {
-                            GrainHaptics.detentTick(context)
-                            update(look.copy(caption = kind))
-                        },
+                templates.forEach { tpl ->
+                    val cardConfig = remember(baseConfig, tpl) { baseConfig.forPreviewCard(tpl) }
+                    val cardRender = rememberRenderedWatermarkCard(sharedSource, cardConfig, metadata)
+                    val selected = tpl == selectedTemplate
+                    WatermarkTemplateCard(
+                        templateId = tpl,
+                        selected = selected,
+                        renderedBitmap = cardRender?.bitmap,
+                        fallbackBitmap = sharedSource?.thumb ?: previewBitmap,
+                        onClick = { onSelectTemplate(tpl) },
                     )
-                }
-            }
-        }
-
-        if (look.caption == CaptionKind.CUSTOM) {
-            DarkroomTextField(
-                value = look.captionText,
-                onValueChange = { raw ->
-                    update(look.copy(captionText = raw.replace('\n', ' ').take(FrameLook.CAPTION_MAX)))
-                },
-                label = stringResource(R.string.frame_caption_text),
-                placeholder = null,
-                supportingText = "${look.captionText.length} / ${FrameLook.CAPTION_MAX}",
-            )
-        }
-
-        if (look.hasCaption) {
-            if (captionKnown && caption == null && look.caption != CaptionKind.CUSTOM) {
-                Text(
-                    text = stringResource(R.string.frame_caption_missing),
-                    color = SpektraBrand.cameraAccentAmber.copy(alpha = 0.85f),
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                )
-            }
-            ProvideGrainHudDensity {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    CaptionFont.entries.forEach { font ->
-                        DarkroomChoicePill(
-                            label = stringResource(font.labelRes),
-                            selected = look.captionFont == font,
-                            onClick = {
-                                GrainHaptics.detentTick(context)
-                                update(look.copy(captionFont = font))
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
                 }
             }
         }
@@ -648,243 +823,149 @@ private fun VoraCaptionControls(
 }
 
 @Composable
-private fun VoraStripMarkingControls(
-    spec: FrameSpec,
-    defaultEdgeLabel: String? = null,
-    onSpecChange: (FrameSpec) -> Unit,
+private fun WatermarkTemplateCard(
+    templateId: WatermarkTemplateId,
+    selected: Boolean,
+    renderedBitmap: Bitmap?,
+    fallbackBitmap: Bitmap?,
+    onClick: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val look = spec.look
-    fun update(next: FrameLook) = onSpecChange(spec.copy(look = next))
+    val label = stringResource(templateId.labelRes)
+    val shown = renderedBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
+        ?: fallbackBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        DarkroomSectionHeading(stringResource(R.string.frame_markings))
-        VoraSmokedGlassSurface(
-            tier = VoraSmokedGlassTier.INSET_CARD,
-            shape = RoundedCornerShape(12.dp),
+    Column(
+        modifier = Modifier
+            .width(126.dp)
+            .then(
+                if (selected) {
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SpektraBrand.cameraRawBadgeBg)
+                        .border(1.2.dp, SpektraBrand.cameraAccentAmber, RoundedCornerShape(14.dp))
+                } else {
+                    Modifier.voraSmokedGlass(
+                        tier = VoraSmokedGlassTier.INSET_CARD,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                },
+            )
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(6.dp)
+            .testTag("${GrainLayoutTestTags.EXPORT_FRAME_STYLE_PREFIX}${templateId.name}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable {
-                    GrainHaptics.detentTick(context)
-                    update(look.copy(edgeMarkings = !look.edgeMarkings))
-                },
+                .aspectRatio(4f / 3f)
+                .clip(RoundedCornerShape(9.dp))
+                .background(SpektraBrand.canvasNearBlack),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 13.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = stringResource(R.string.frame_markings_show),
-                    color = SpektraBrand.onCanvas.copy(alpha = 0.92f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+            if (shown != null) {
+                Image(
+                    bitmap = shown,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
                 )
-                Switch(
-                    checked = look.edgeMarkings,
-                    onCheckedChange = { checked ->
-                        GrainHaptics.detentTick(context)
-                        update(look.copy(edgeMarkings = checked))
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = SpektraBrand.onCanvasSelected,
-                        checkedTrackColor = SpektraBrand.cameraAccentAmber,
-                        uncheckedThumbColor = SpektraBrand.onCanvas.copy(alpha = 0.7f),
-                        uncheckedTrackColor = SpektraBrand.lightboxSurface,
-                        uncheckedBorderColor = SpektraBrand.lightboxBorder,
-                    ),
+            }
+            if (selected) {
+                Text(
+                    text = stringResource(R.string.watermark_badge_in_use),
+                    color = SpektraBrand.onCanvasSelected,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .clip(CircleShape)
+                        .background(SpektraBrand.cameraAccentAmber)
+                        .padding(horizontal = 6.dp, vertical = 1.5.dp),
                 )
             }
         }
-
-        if (look.edgeMarkings) {
-            DarkroomTextField(
-                value = look.edgeLabel,
-                onValueChange = { raw ->
-                    val typed = raw.uppercase(Locale.ROOT).filter { it in ' '..'~' }.trimStart()
-                    update(look.copy(edgeLabel = typed.take(FrameLook.EDGE_LABEL_MAX)))
-                },
-                label = stringResource(R.string.frame_markings_label),
-                placeholder = defaultEdgeLabel ?: FilmBorderGeometry.EDGE_LABEL,
-                supportingText = null,
-            )
-
-            // Frame number slider (0 = automatic from photo, 1..99 = fixed)
-            val currentNumber = look.frameNumber ?: 0
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = stringResource(R.string.frame_number),
-                        color = SpektraBrand.onCanvas.copy(alpha = 0.72f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = if (currentNumber == 0) {
-                            stringResource(R.string.vora_export_frame_number_auto)
-                        } else {
-                            "${currentNumber}A"
-                        },
-                        color = SpektraBrand.cameraAccentAmber,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Slider(
-                    value = currentNumber.toFloat(),
-                    onValueChange = { v ->
-                        val n = v.roundToInt()
-                        update(look.copy(frameNumber = n.takeIf { it in FrameLook.FRAME_NUMBER_RANGE }))
-                    },
-                    valueRange = 0f..FrameLook.FRAME_NUMBER_RANGE.last.toFloat(),
-                    colors = darkroomSliderColors(),
-                )
-                Text(
-                    text = stringResource(R.string.frame_number_note),
-                    color = SpektraBrand.onCanvas.copy(alpha = 0.48f),
-                    fontSize = 11.sp,
-                )
-            }
-        }
+        Text(
+            text = label,
+            color = if (selected) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.86f),
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 @Composable
-private fun VoraFrameDetailControls(
-    spec: FrameSpec,
-    onSpecChange: (FrameSpec) -> Unit,
+private fun WatermarkFieldChip(
+    field: WatermarkField,
+    checked: Boolean,
+    omitted: Boolean,
+    paletteInactive: Boolean,
+    onToggle: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val style = spec.style
-    val look = spec.look
-    fun update(next: FrameLook) = onSpecChange(spec.copy(look = next))
+    val bg = when {
+        omitted -> SpektraBrand.lightboxSurface.copy(alpha = 0.55f)
+        checked && !paletteInactive -> SpektraBrand.cameraRawBadgeBg
+        else -> SpektraBrand.lightboxSurface
+    }
+    val borderColor = when {
+        omitted -> SpektraBrand.onCanvas.copy(alpha = 0.22f)
+        checked && !paletteInactive -> SpektraBrand.cameraAccentAmber
+        else -> SpektraBrand.lightboxBorder
+    }
+    val textColor = when {
+        omitted -> SpektraBrand.onCanvas.copy(alpha = 0.44f)
+        paletteInactive -> SpektraBrand.onCanvas.copy(alpha = 0.45f)
+        checked -> SpektraBrand.cameraAccentAmber
+        else -> SpektraBrand.onCanvas.copy(alpha = 0.80f)
+    }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Width slider for paper margin styles
-        if (style.takesWidth) {
-            val defaultPercent = FilmBorderGeometry.defaultWidth(style) * 100f
-            val currentPercent = (look.width ?: FilmBorderGeometry.defaultWidth(style)) * 100f
-            val range = FrameLook.WIDTH_RANGE
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    DarkroomSectionHeading(stringResource(R.string.frame_width))
-                    Text(
-                        text = String.format(Locale.US, "%.1f%%", currentPercent),
-                        color = SpektraBrand.cameraAccentAmber,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Slider(
-                    value = currentPercent,
-                    onValueChange = { rawPct ->
-                        val snapped = (rawPct * 2f).roundToInt() / 2f
-                        val w = if (abs(snapped - defaultPercent) < 0.05f) null else snapped / 100f
-                        update(look.copy(width = w))
-                    },
-                    valueRange = (range.start * 100f)..(range.endInclusive * 100f),
-                    colors = darkroomSliderColors(),
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
+        border = BorderStroke(if (checked && !omitted && !paletteInactive) 1.dp else 0.75.dp, borderColor),
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onToggle)
+            .testTag("${GrainLayoutTestTags.EXPORT_WATERMARK_FIELD_PREFIX}${field.name}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(field.labelRes),
+                color = textColor,
+                fontSize = 12.sp,
+                fontWeight = if (checked && !omitted) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+            )
+            if (omitted) {
+                Text(
+                    text = stringResource(R.string.watermark_field_omitted_badge),
+                    color = SpektraBrand.onCanvas.copy(alpha = 0.46f),
+                    fontSize = 9.5.sp,
+                    maxLines = 1,
                 )
-            }
-        }
-
-        // Frame colour swatches + chips
-        if (style.takesColor || look.aspect != FrameAspect.ORIGINAL) {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                DarkroomSectionHeading(stringResource(R.string.frame_color))
-                if (!style.takesColor) {
-                    Text(
-                        text = stringResource(R.string.frame_strip_color_note),
-                        color = SpektraBrand.onCanvas.copy(alpha = 0.52f),
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                    )
-                }
-                ProvideGrainHudDensity {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .selectableGroup(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FrameColor.entries.forEach { color ->
-                            val isSelected = look.color == color
-                            val label = stringResource(color.labelRes)
-                            val argb = color.argb
-                            if (argb != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = if (isSelected) 2.dp else 0.75.dp,
-                                            color = if (isSelected) SpektraBrand.cameraAccentAmber else GrainGlassConfig.edgeOutline,
-                                            shape = CircleShape,
-                                        )
-                                        .padding(if (isSelected) 4.dp else 2.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(argb))
-                                        .selectable(
-                                            selected = isSelected,
-                                            role = Role.RadioButton,
-                                            onClick = {
-                                                GrainHaptics.detentTick(context)
-                                                update(look.copy(color = color))
-                                            },
-                                        )
-                                        .semantics { contentDescription = label },
-                                )
-                            } else {
-                                DarkroomChoicePill(
-                                    label = label,
-                                    selected = isSelected,
-                                    onClick = {
-                                        GrainHaptics.detentTick(context)
-                                        update(look.copy(color = color))
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Aspect padding selector
-        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            DarkroomSectionHeading(stringResource(R.string.frame_aspect))
-            ProvideGrainHudDensity {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    FrameAspect.entries.forEach { aspect ->
-                        DarkroomChoicePill(
-                            label = stringResource(aspect.labelRes),
-                            selected = look.aspect == aspect,
-                            onClick = {
-                                GrainHaptics.detentTick(context)
-                                update(look.copy(aspect = aspect))
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+            } else if (paletteInactive) {
+                Text(
+                    text = stringResource(R.string.watermark_field_palette_only_b),
+                    color = SpektraBrand.onCanvas.copy(alpha = 0.38f),
+                    fontSize = 9.5.sp,
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -894,9 +975,10 @@ private fun VoraFrameDetailControls(
 private fun DarkroomSectionHeading(text: String) {
     Text(
         text = text,
-        color = SpektraBrand.onCanvas.copy(alpha = 0.64f),
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
+        color = SpektraBrand.onCanvas.copy(alpha = 0.62f),
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.5.sp,
         modifier = Modifier.semantics { heading() },
     )
 }
@@ -908,36 +990,33 @@ private fun DarkroomChoicePill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(11.dp),
-        color = if (selected) SpektraBrand.cameraRawBadgeBg else SpektraBrand.lightboxSurfaceRaised.copy(alpha = 0.72f),
-        border = BorderStroke(
-            width = if (selected) 1.dp else 0.5.dp,
-            color = if (selected) SpektraBrand.cameraAccentAmber else SpektraBrand.lightboxBorder,
-        ),
+    Box(
         modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(11.dp))
-            .selectable(
-                selected = selected,
-                role = Role.RadioButton,
-                onClick = onClick,
-            ),
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 11.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                color = if (selected) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.86f),
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
+            .then(
+                if (selected) {
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SpektraBrand.cameraRawBadgeBg)
+                        .border(1.dp, SpektraBrand.cameraAccentAmber, RoundedCornerShape(10.dp))
+                } else {
+                    Modifier.voraSmokedGlass(
+                        tier = VoraSmokedGlassTier.INSET_CARD,
+                        shape = RoundedCornerShape(10.dp),
+                    )
+                },
             )
-        }
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.80f),
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -952,29 +1031,22 @@ private fun DarkroomTextField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label, fontSize = 12.sp) },
-        placeholder = placeholder?.let { { Text(it, color = SpektraBrand.onCanvas.copy(alpha = 0.36f)) } },
-        supportingText = supportingText?.let { { Text(it, color = SpektraBrand.onCanvas.copy(alpha = 0.48f)) } },
         singleLine = true,
+        label = { Text(label, fontSize = 12.sp) },
+        placeholder = placeholder?.let { p -> { Text(p, fontSize = 13.sp, color = SpektraBrand.onCanvas.copy(alpha = 0.35f)) } },
+        supportingText = supportingText?.let { s -> { Text(s, fontSize = 10.5.sp, color = SpektraBrand.onCanvas.copy(alpha = 0.48f)) } },
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = SpektraBrand.onCanvas,
-            unfocusedTextColor = SpektraBrand.onCanvas,
-            cursorColor = SpektraBrand.cameraAccentAmber,
+            unfocusedTextColor = SpektraBrand.onCanvas.copy(alpha = 0.9f),
             focusedBorderColor = SpektraBrand.cameraAccentAmber,
             unfocusedBorderColor = SpektraBrand.lightboxBorder,
             focusedLabelColor = SpektraBrand.cameraAccentAmber,
-            unfocusedLabelColor = SpektraBrand.onCanvas.copy(alpha = 0.56f),
-            focusedContainerColor = SpektraBrand.lightboxSurfaceRaised.copy(alpha = 0.55f),
-            unfocusedContainerColor = SpektraBrand.lightboxSurfaceRaised.copy(alpha = 0.40f),
+            unfocusedLabelColor = SpektraBrand.onCanvas.copy(alpha = 0.6f),
+            cursorColor = SpektraBrand.cameraAccentAmber,
+            focusedContainerColor = SpektraBrand.lightboxSurface,
+            unfocusedContainerColor = SpektraBrand.lightboxSurface.copy(alpha = 0.7f),
         ),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
     )
 }
-
-@Composable
-private fun darkroomSliderColors() = SliderDefaults.colors(
-    thumbColor = SpektraBrand.cameraAccentAmber,
-    activeTrackColor = SpektraBrand.cameraAccentAmber,
-    inactiveTrackColor = SpektraBrand.onCanvas.copy(alpha = 0.16f),
-)

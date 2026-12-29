@@ -54,6 +54,10 @@ interface SettingsStore {
     var exportBorder: FilmBorder
     /** Width, colour and aspect of that border (the Frame tab's last settings). */
     var exportFrame: FrameLook
+    /** Persisted Vora watermark & paper-frame configuration (last selected style, fields, signature). */
+    var watermarkConfig: com.spectrafilm.app.watermark.WatermarkConfig
+        get() = com.spectrafilm.app.watermark.WatermarkConfig.DEFAULT
+        set(_) {}
 }
 
 internal data class SettingsUiState(

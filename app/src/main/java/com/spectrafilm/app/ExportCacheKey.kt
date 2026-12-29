@@ -83,6 +83,10 @@ internal object ExportCacheKey {
         sharpen: OutputSharpen = OutputSharpen.NONE,
         /** The frame's width, colour and aspect; only keyed when not the default, so older keys hold. */
         frame: FrameLook = FrameLook(),
+        /** Vora watermark config & photo context key; only keyed when active so older keys hold. */
+        watermark: com.spectrafilm.app.watermark.WatermarkConfig =
+            com.spectrafilm.app.watermark.WatermarkConfig.NONE,
+        watermarkContextKey: String? = null,
     ): String {
         val text = buildString {
             line("schema", SCHEMA)
@@ -134,6 +138,10 @@ internal object ExportCacheKey {
             line("exif.keepGps", keepGps)
             line("border", border.name)
             if (!frame.isDefault) line("frame", FrameSpec(border, frame).key())
+            if (!watermark.isNone) {
+                line("watermark", watermark.cacheKey())
+                watermarkContextKey?.let { line("watermark.ctx", it) }
+            }
         }
         return sha256Hex(text.toByteArray(Charsets.UTF_8))
     }
