@@ -1029,7 +1029,7 @@ object WatermarkLayoutEngine {
 
     private const val F1_GRAIN_RING_SEED: Long = 0x564F5241_4631L
     private const val F2_GRAIN_RING_SEED: Long = 0x564F5241_4632L
-    // Intrinsic aspect ratio of assets/奶泥羊年节日装.png (857 x 1393).
+    // Intrinsic aspect ratio of assets/奶泥羊年节日装.webp (857 x 1393).
     private const val F3_NAINI_ASPECT_RATIO: Float = 857f / 1393f
 
     // --- Class A1: Classic Paper Split ---

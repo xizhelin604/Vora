@@ -34,7 +34,7 @@ import kotlin.random.Random
 
 /** Process-wide decoded bitmap cache for festive mascot assets (decoded once, never per preview frame). */
 internal object WatermarkAssetCache {
-    const val F3_NAINI_ASSET = "奶泥羊年节日装.png"
+    const val F3_NAINI_ASSET = "奶泥羊年节日装.webp"
 
     private val lock = Any()
     private val cache = HashMap<String, Bitmap>()
