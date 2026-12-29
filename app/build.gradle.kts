@@ -51,8 +51,8 @@ android {
         applicationId = "com.vora.camera"
         minSdk = 24
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.0.1"
+        versionCode = 17
+        versionName = "1.1.0"
         testInstrumentationRunner = "com.spectrafilm.app.ReleaseCandidateSmokeInstrumentation"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
