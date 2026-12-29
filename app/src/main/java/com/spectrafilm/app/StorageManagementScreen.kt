@@ -265,7 +265,7 @@ internal fun StorageManagementScreen() {
                         enabled = !clearing && current.previewCacheBytes > 0L,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SpektraBrand.cameraAccentAmber,
-                            contentColor = Color(0xFF1A1205),
+                            contentColor = SpektraBrand.onAccentAmber,
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -276,7 +276,7 @@ internal fun StorageManagementScreen() {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
-                                color = Color(0xFF1A1205),
+                                color = SpektraBrand.onAccentAmber,
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(

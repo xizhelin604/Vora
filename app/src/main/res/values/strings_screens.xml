@@ -4,7 +4,6 @@
     <!-- Shared across the secondary screens (Welcome, About, How-to, Settings, Diagnostics, Curves). -->
     <string name="screen_back">Back</string>
     <string name="screen_close">Close</string>
-    <string name="screen_report_issue">Report an issue</string>
     <string name="screen_how_to_use_app">How to use this app</string>
     <string name="screen_opens_in_browser">Opens in browser</string>
     <string name="screen_dedication_pixls">Dedicated to the pixls.us community.</string>
@@ -36,14 +35,9 @@
     <string name="screen_about_version">Version %1$s (%2$d)</string>
     <string name="screen_about_version_author">Version %1$s (%2$d) · by Grayson Lin</string>
     <string name="screen_about_tagline">Spectral film simulation on your phone — film modeling powered by spektrafilm.</string>
-    <string name="screen_about_dedication_heading">Dedication</string>
     <string name="screen_about_thanks_heading">Thanks</string>
     <string name="screen_about_thanks_body">Upstream Android engineering by Akshay (Spektrafilm for Android). Film modeling powered by spektrafilm (Andrea Volpato). Liquid glass blur by Haze. Colour math from colour-science. RAW decoding via LibRaw. Thanks to the pixls.us community.</string>
     <string name="screen_about_author_heading">Author</string>
-    <string name="screen_about_author_name" translatable="false">Grayson Lin</string>
-    <string name="screen_link_instagram" translatable="false">Instagram</string>
-    <string name="screen_link_youtube" translatable="false">YouTube</string>
-    <string name="screen_about_license_heading">License &amp; source</string>
     <string name="screen_about_open_source_license_heading">Open-source &amp; license</string>
     <string name="screen_about_view_source_code">View source code</string>
     <string name="screen_about_license_body">App code is free software released under GPL-3.0-only.</string>
@@ -167,12 +161,9 @@
     <string name="screen_howto_s10_p2">Colour math from colour-science. RAW decoding via LibRaw. Free software under the GPLv3.</string>
 
     <!-- Settings -->
-    <string name="screen_settings_title">Settings</string>
     <string name="screen_settings_appearance">Appearance</string>
     <string name="screen_settings_theme">Theme</string>
-    <string name="screen_settings_theme_system_short">System</string>
     <string name="screen_settings_dynamic_color">Material You colour</string>
-    <string name="screen_settings_dynamic_color_note">Dynamic colours from wallpaper; off uses built-in</string>
     <string name="screen_settings_full_screen">Full screen editing</string>
     <string name="screen_settings_full_screen_note">Hide system bars while editing; swipe from edge</string>
     <string name="screen_settings_haptics">Haptic feedback</string>
@@ -200,9 +191,7 @@
     <string name="screen_settings_render_defaults_note">Applied when the app starts. Per-image edits and presets still override these.</string>
     <string name="screen_settings_default_output_cs">Default output color space</string>
     <string name="screen_settings_preview_max_size">Preview max size</string>
-    <string name="screen_settings_preview_max_size_tip">Long edge of the interactive preview, in pixels.</string>
     <string name="screen_settings_draft_size">Draft render size</string>
-    <string name="screen_settings_draft_size_tip">Long edge of the fast frame drawn while a slider is being dragged, before the crisp render lands. Lower tracks your finger more closely; higher previews the final result more faithfully.</string>
     <string name="screen_settings_preview_auto">Auto preview size</string>
     <string name="screen_settings_preview_auto_note">Auto for this device (%1$d px)</string>
     <string name="screen_settings_preview_auto_off_note">Manual below (auto %1$d px)</string>
@@ -217,7 +206,6 @@
     <string name="screen_settings_jpeg_quality">JPEG quality</string>
     <string name="screen_settings_keep_gps">Preserve location (GPS)</string>
     <string name="screen_settings_keep_gps_note">Off strips GPS, keeps other EXIF</string>
-    <string name="screen_settings_storage_heading">Storage</string>
     <string name="screen_settings_storage_management">Storage management</string>
     <string name="screen_settings_always_show_festive">Always show festive frames</string>
     <string name="screen_settings_always_show_festive_note">Show holiday frames year-round</string>
@@ -244,9 +232,6 @@
     <string name="screen_settings_storage_already_clean">Preview cache is already empty.</string>
     <string name="screen_settings_updates_heading">Updates &amp; diagnostics</string>
     <string name="screen_settings_checking">Checking…</string>
-    <string name="screen_settings_update_check_failed">Couldn\'t check (no connection?).</string>
-    <string name="screen_settings_update_available_tag">Update available: %1$s</string>
-    <string name="screen_settings_up_to_date">Up to date (%1$s).</string>
     <string name="screen_settings_update_auto_on_note">Daily GitHub version check</string>
     <string name="screen_settings_update_auto_off_note">Auto-check off · Tap to check</string>
     <string name="screen_settings_update_inline_up_to_date">Up to date</string>
@@ -255,9 +240,7 @@
     <string name="screen_settings_update_inline_download">Download</string>
     <string name="screen_settings_check_updates">Check for updates</string>
     <string name="screen_settings_diagnostics_logs">Diagnostics &amp; logs</string>
-    <string name="screen_settings_update_view">See what\'s new</string>
     <string name="screen_settings_auto_update">Check for updates automatically</string>
-    <string name="screen_settings_auto_update_note">At most once a day, when the app opens. Asks GitHub for the latest release; nothing about you or your photos is sent.</string>
     <string name="update_dialog_title">What\'s new in %1$s</string>
     <string name="update_dialog_current">You\'re on %1$s.</string>
     <string name="update_no_notes">This release has no notes.</string>
@@ -276,7 +259,6 @@
     <string name="update_failed_install">Android couldn\'t install the update. You can install it from the GitHub page instead.</string>
     <string name="screen_settings_help_heading">Help &amp; feedback</string>
     <string name="screen_settings_feedback_issues">Feedback &amp; issues</string>
-    <string name="screen_settings_view_issues">View issues</string>
     <string name="screen_settings_source">Source</string>
     <string name="screen_settings_show_onboarding">Show onboarding again</string>
 

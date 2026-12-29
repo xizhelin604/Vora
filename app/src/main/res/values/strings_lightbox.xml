@@ -2,11 +2,8 @@
 <!-- Spektrafilm for Android — darkroom Lightbox strings. GPLv3. -->
 <resources>
     <string name="lightbox_title">Vora</string>
-    <string name="lightbox_subtitle">Darkroom Lightbox</string>
     <string name="lightbox_import_action">Import</string>
-    <string name="lightbox_import_cd">Import external photos or RAW files</string>
     <string name="lightbox_shoot_action">Shoot</string>
-    <string name="lightbox_shoot_cd">Open Vora camera</string>
     <string name="lightbox_more_cd">More options</string>
     <string name="lightbox_menu_library">Folder Library</string>
     <string name="lightbox_menu_settings">Settings</string>
@@ -16,14 +13,8 @@
     <string name="lightbox_empty_title">Darkroom Lightbox</string>
     <string name="lightbox_empty_body">Tap the camera button below to shoot with Vora, or import JPEG, DNG, ARW, CR3, NEF, RAF and other RAW files from your device.</string>
     <string name="lightbox_empty_import">Import Photos / RAW</string>
-    <string name="lightbox_badge_raw">RAW</string>
-    <string name="lightbox_badge_jpg">JPG</string>
     <string name="lightbox_card_developing">Developing…</string>
     <string name="lightbox_card_failed">Develop failed</string>
-    <string name="lightbox_sheet_open_editor">Open in Editor</string>
-    <string name="lightbox_sheet_redevelop">Re-develop with Vora</string>
-    <string name="lightbox_sheet_remove">Remove from Lightbox</string>
-    <string name="lightbox_sheet_remove_note">Original external files on your phone are never deleted.</string>
     <string name="lightbox_error_dialog_title">Unable to develop file</string>
     <string name="lightbox_error_retry">Retry</string>
     <string name="lightbox_error_remove">Remove</string>
@@ -40,7 +31,6 @@
     <string name="lightbox_import_progress_footer">Up to %1$d per batch · auto-dedupe</string>
     <string name="camera_review_open_lightbox">Lightbox</string>
     <!-- Lightbox multi-select management -->
-    <string name="lightbox_select_action">Select</string>
     <string name="lightbox_select_cd">Select photos</string>
     <string name="lightbox_selection_exit_cd">Exit selection</string>
     <string name="lightbox_selection_count">%1$d selected</string>
@@ -80,8 +70,6 @@
     <string name="vora_export_action_batch">Batch Export (%1$d)</string>
     <string name="vora_export_preview_batch_badge">Preview 1 / %1$d</string>
     <string name="vora_export_dest_summary">Full-res · Pictures/Vora · %1$s</string>
-    <string name="vora_export_frame_details">Frame details</string>
-    <string name="vora_export_frame_number_auto">Auto</string>
     <!-- Vora Watermark System v1 -->
     <string name="watermark_cat_festive_limited">Festive Limited</string>
     <string name="watermark_cat_classic_paper">Classic Paper</string>

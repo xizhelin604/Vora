@@ -2,11 +2,9 @@
 <!-- Spektrafilm for Android — Simplified Chinese camera strings. GPLv3. -->
 <resources>
     <string name="camera_action_open">胶片相机</string>
-    <string name="camera_title">Vora 相机</string>
     <string name="camera_permission_title">需要相机权限</string>
     <string name="camera_permission_body">授予相机权限后即可使用多焦段 RAW 抓拍与 Vora 实时 3D LUT 取景。</string>
     <string name="camera_permission_grant">授予相机权限</string>
-    <string name="camera_shutter">快门拍照</string>
     <string name="camera_switch_facing">切换前后镜头</string>
     <string name="camera_toggle_grid">九宫格参考线</string>
     <string name="camera_toggle_lut">实时胶片 LUT 预览</string>
@@ -18,7 +16,6 @@
     <string name="camera_badge_jpg">JPG</string>
     <string name="camera_ev_label">EV</string>
     <string name="camera_peek_original">原图</string>
-    <string name="camera_lut_baking">正在烘焙 Vora 取景 LUT…</string>
     <string name="camera_develop_done">显影完成 · %1$.2fs</string>
     <string name="camera_develop_queue_count">%1$s (%2$d)</string>
     <string name="camera_review_title">显影成片</string>

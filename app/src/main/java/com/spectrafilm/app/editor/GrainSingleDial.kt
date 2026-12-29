@@ -236,7 +236,7 @@ internal fun DarkroomGrainSlider(
                         center = Offset(thumbX, trackY),
                     )
                     drawCircle(
-                        color = Color(0xCC121110),
+                        color = SpektraBrand.settingsGlassThumbCore,
                         radius = if (compact) 1.8.dp.toPx() else 2.2.dp.toPx(),
                         center = Offset(thumbX, trackY),
                     )
@@ -542,8 +542,8 @@ internal fun GrainSingleDial(
                     .height(wellHeight)
                     .padding(horizontal = 10.dp)
                     .clip(wellShape)
-                    .background(Color.Black.copy(alpha = 0.14f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.14f), wellShape)
+                    .background(SpektraBrand.scrim.copy(alpha = 0.14f))
+                    .border(0.6.dp, SpektraBrand.onCanvas.copy(alpha = 0.14f), wellShape)
                     .pointerInput(activeParam) {
                         detectTapGestures(
                             onDoubleTap = {

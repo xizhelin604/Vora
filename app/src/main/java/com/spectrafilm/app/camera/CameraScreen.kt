@@ -3173,7 +3173,7 @@ internal fun FilmShutterButton(
         targetValue = if (active) {
             SpektraBrand.cameraAccentAmber.copy(alpha = 0.82f)
         } else {
-            Color(0xFFFFF8EC).copy(alpha = 0.44f)
+            SpektraBrand.cameraShutterRingWarm.copy(alpha = 0.44f)
         },
         label = "shutterRingTop",
     )
@@ -3181,7 +3181,7 @@ internal fun FilmShutterButton(
         targetValue = if (active) {
             SpektraBrand.cameraAccentAmber.copy(alpha = 0.34f)
         } else {
-            Color(0xFFFFF8EC).copy(alpha = 0.14f)
+            SpektraBrand.cameraShutterRingWarm.copy(alpha = 0.14f)
         },
         label = "shutterRingBottom",
     )
@@ -3236,9 +3236,9 @@ internal fun FilmShutterButton(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFFFFFDF8),
-                                Color(0xFFF6F1E7),
-                                Color(0xFFE4DDD0),
+                                SpektraBrand.cameraShutterCoreTop,
+                                SpektraBrand.cameraShutterCoreMid,
+                                SpektraBrand.cameraShutterCoreBottom,
                             ),
                         ),
                     )
@@ -3246,8 +3246,8 @@ internal fun FilmShutterButton(
                         width = 0.75.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.78f),
-                                Color.White.copy(alpha = 0.10f),
+                                SpektraBrand.onCanvas.copy(alpha = 0.78f),
+                                SpektraBrand.onCanvas.copy(alpha = 0.10f),
                             ),
                         ),
                         shape = CircleShape,
@@ -3390,7 +3390,7 @@ private fun AspectRatioViewfinderMask(
 
             // Semi-transparent darkroom matte blades (~68% opacity) outside the selected aspect gate.
             if (maskAlpha > 0.005f) {
-                val scrim = Color.Black.copy(alpha = maskAlpha)
+                val scrim = SpektraBrand.scrim.copy(alpha = maskAlpha)
                 if (t > 0.5f) drawRect(scrim, Offset.Zero, Size(w, t))
                 if (b < h - 0.5f) drawRect(scrim, Offset(0f, b), Size(w, h - b))
                 if (l > 0.5f) drawRect(scrim, Offset(0f, t), Size(l, ch))
@@ -3411,7 +3411,7 @@ private fun AspectRatioViewfinderMask(
 
             // Ultra-fine optical frameline & delicate amber corner registration ticks.
             if (lineAlpha > 0.01f) {
-                val frameColor = Color.White.copy(alpha = lineAlpha)
+                val frameColor = SpektraBrand.onCanvas.copy(alpha = lineAlpha)
                 val frameStroke = 0.85.dp.toPx()
                 drawRect(
                     color = frameColor,

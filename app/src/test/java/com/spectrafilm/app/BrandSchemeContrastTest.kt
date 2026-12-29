@@ -55,18 +55,33 @@ class BrandSchemeContrastTest {
     @Test
     fun darkBrandSchemeMeetsAa() = assertAa("dark", spektraDarkScheme())
 
-    /** Chrome beside a colour-critical photo stays grey: amber is for accents only. */
+    /**
+     * Chrome beside a colour-critical photo stays neutral (never amber-tinted):
+     * light scheme uses exact neutral greys; Vora's darkroom scheme uses cool obsidian slate
+     * with minimal chroma (<= 0.05) and no warm cast (red <= blue).
+     */
     @Test
     fun brandSurfacesAreNeutralGrey() {
-        for ((name, s) in listOf("light" to spektraLightScheme(), "dark" to spektraDarkScheme())) {
-            val surfaces = listOf(
-                s.background, s.surface, s.surfaceVariant, s.surfaceDim, s.surfaceBright,
-                s.surfaceContainerLowest, s.surfaceContainerLow, s.surfaceContainer,
-                s.surfaceContainerHigh, s.surfaceContainerHighest, s.outline, s.outlineVariant,
-            )
-            for (c in surfaces) {
-                assertTrue("$name surface $c is tinted", c.red == c.green && c.green == c.blue)
-            }
+        val light = spektraLightScheme()
+        val lightSurfaces = listOf(
+            light.background, light.surface, light.surfaceVariant, light.surfaceDim, light.surfaceBright,
+            light.surfaceContainerLowest, light.surfaceContainerLow, light.surfaceContainer,
+            light.surfaceContainerHigh, light.surfaceContainerHighest, light.outline, light.outlineVariant,
+        )
+        for (c in lightSurfaces) {
+            assertTrue("light surface $c is tinted", c.red == c.green && c.green == c.blue)
+        }
+
+        val dark = spektraDarkScheme()
+        val darkSurfaces = listOf(
+            dark.background, dark.surface, dark.surfaceVariant, dark.surfaceDim, dark.surfaceBright,
+            dark.surfaceContainerLowest, dark.surfaceContainerLow, dark.surfaceContainer,
+            dark.surfaceContainerHigh, dark.surfaceContainerHighest, dark.outline, dark.outlineVariant,
+        )
+        for (c in darkSurfaces) {
+            val chroma = maxOf(c.red, c.green, c.blue) - minOf(c.red, c.green, c.blue)
+            assertTrue("dark surface $c has excessive chroma ($chroma)", chroma <= 0.05f)
+            assertTrue("dark surface $c is warm-tinted", c.red <= c.blue && c.red == c.green)
         }
     }
 

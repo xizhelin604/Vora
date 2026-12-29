@@ -4,7 +4,6 @@
 <resources>
     <string name="screen_back">뒤로</string>
     <string name="screen_close">닫기</string>
-    <string name="screen_report_issue">문제 신고</string>
     <string name="screen_how_to_use_app">앱 사용 방법</string>
     <string name="screen_opens_in_browser">브라우저에서 열림</string>
     <string name="screen_dedication_pixls">pixls.us 커뮤니티에 바칩니다.</string>
@@ -24,11 +23,9 @@
     <string name="screen_about_title">정보</string>
     <string name="screen_about_version">버전 %1$s (%2$d)</string>
     <string name="screen_about_tagline">휴대폰에서 즐기는 스펙트럼 필름 시뮬레이션 — Film modeling powered by spektrafilm.</string>
-    <string name="screen_about_dedication_heading">헌사</string>
     <string name="screen_about_thanks_heading">감사의 말</string>
     <string name="screen_about_thanks_body">원본 Android 프로젝트 개발: Akshay (Spektrafilm for Android). Film modeling powered by spektrafilm (Andrea Volpato). 리퀴드 글래스 블러: Haze. 색 계산은 colour-science, RAW 디코딩은 LibRaw를 사용합니다. pixls.us 커뮤니티에 감사드립니다.</string>
     <string name="screen_about_author_heading">제작자</string>
-    <string name="screen_about_license_heading">라이선스 및 소스</string>
     <string name="screen_about_license_body">앱 코드는 GPL-3.0-only로 배포되는 자유 소프트웨어입니다.</string>
     <string name="screen_about_reuse_heading">이 코드 사용하기</string>
     <string name="screen_about_reuse_body">이 코드는 상업적 용도를 포함해 GPL-3.0-only에 따라 재사용할 수 있습니다. 이 경우 여러분의 작업도 GPLv3가 되며 소스를 제공해야 합니다. 다음 고지는 유지하고 사용자에게 표시해야 합니다(GPLv3 제7조 (b)에 따른 필수 출처 표시):</string>
@@ -141,11 +138,9 @@
     <string name="screen_howto_s10_title">크레딧</string>
     <string name="screen_howto_s10_p1">Film modeling powered by spektrafilm (Andrea Volpato). 과학, 필름 프로필, 스펙트럼 LUT는 Andrea의 작업입니다. Spektrafilm은 그 엔진을 Android로 네이티브 이식한 것으로, 원본과 비트 단위로 일치하는지 검증했습니다.</string>
     <string name="screen_howto_s10_p2">색 계산은 colour-science, RAW 디코딩은 LibRaw를 사용합니다. GPLv3 자유 소프트웨어입니다.</string>
-    <string name="screen_settings_title">설정</string>
     <string name="screen_settings_appearance">모양</string>
     <string name="screen_settings_theme">테마</string>
     <string name="screen_settings_dynamic_color">Material You 색상</string>
-    <string name="screen_settings_dynamic_color_note">배경화면에서 색상 팔레트를 가져옵니다. 끄면 내장 색 구성을 사용합니다.</string>
     <string name="screen_settings_full_screen">전체 화면 편집</string>
     <string name="screen_settings_full_screen_note">편집하는 동안 상태 표시줄과 탐색 메뉴를 숨깁니다. 가장자리에서 스와이프하면 표시됩니다.</string>
     <string name="screen_settings_language">앱 언어</string>
@@ -154,9 +149,7 @@
     <string name="screen_settings_render_defaults_note">앱을 시작할 때 적용됩니다. 이미지별 편집과 프리셋이 이보다 우선합니다.</string>
     <string name="screen_settings_default_output_cs">기본 출력 색 공간</string>
     <string name="screen_settings_preview_max_size">미리보기 최대 크기</string>
-    <string name="screen_settings_preview_max_size_tip">대화형 미리보기의 긴 변(픽셀).</string>
     <string name="screen_settings_draft_size">초안 렌더링 크기</string>
-    <string name="screen_settings_draft_size_tip">슬라이더를 드래그하는 동안 선명한 렌더링이 나오기 전에 그리는 빠른 프레임의 긴 변. 작을수록 손가락을 더 잘 따라가고, 클수록 최종 결과를 더 충실하게 미리 보여 줍니다.</string>
     <string name="screen_settings_preview_auto">미리보기 크기 자동</string>
     <string name="screen_settings_preview_auto_note">이 기기의 메모리, 프로세서, 화면을 바탕으로 선택: %1$d px.</string>
     <string name="screen_settings_preview_auto_off_note">꺼짐: 아래 크기를 사용 중. 자동이면 %1$d px가 선택됩니다.</string>
@@ -172,14 +165,9 @@
     <string name="screen_settings_keep_gps_note">끄기: 내보낼 때 GPS를 제거합니다(권장). 다른 EXIF(카메라, 노출, 날짜)는 항상 유지됩니다.</string>
     <string name="screen_settings_updates_heading">업데이트 및 진단</string>
     <string name="screen_settings_checking">확인 중…</string>
-    <string name="screen_settings_update_check_failed">확인할 수 없습니다(연결이 없나요?).</string>
-    <string name="screen_settings_update_available_tag">업데이트 가능: %1$s</string>
-    <string name="screen_settings_up_to_date">최신 버전입니다(%1$s).</string>
     <string name="screen_settings_check_updates">업데이트 확인</string>
     <string name="screen_settings_diagnostics_logs">진단 및 로그</string>
-    <string name="screen_settings_update_view">새로운 기능 보기</string>
     <string name="screen_settings_auto_update">자동으로 업데이트 확인</string>
-    <string name="screen_settings_auto_update_note">앱을 열 때 하루 최대 한 번. GitHub에 최신 릴리스만 물어보며, 사용자나 사진에 관한 정보는 보내지 않습니다.</string>
     <string name="update_dialog_title">%1$s의 새로운 기능</string>
     <string name="update_dialog_current">현재 %1$s을(를) 사용 중입니다.</string>
     <string name="update_no_notes">이 릴리스에는 설명이 없습니다.</string>
@@ -197,7 +185,6 @@
     <string name="update_failed_verify">다운로드한 파일이 예상한 릴리스가 아니어서 삭제했습니다. 대신 GitHub 페이지에서 설치할 수 있습니다.</string>
     <string name="update_failed_install">Android가 업데이트를 설치하지 못했습니다. 대신 GitHub 페이지에서 설치할 수 있습니다.</string>
     <string name="screen_settings_help_heading">도움말 및 의견</string>
-    <string name="screen_settings_view_issues">이슈 보기</string>
     <string name="screen_settings_source">소스</string>
     <string name="screen_settings_show_onboarding">소개 화면 다시 보기</string>
     <string name="screen_diag_app_version">앱: %1$s</string>

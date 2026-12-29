@@ -15,9 +15,7 @@
     <string name="tool_export_dimensions">Abmessungen</string>
     <string name="tool_export_long_edge">Lange Kante (px)</string>
     <string name="tool_export_custom_clamp">Begrenzt auf %1$d–%2$d px; das Foto wird nie vergrößert.</string>
-    <string name="tool_export_border_heading">Filmrand</string>
     <string name="tool_export_border">Rand</string>
-    <string name="tool_export_border_note">Wird um das Foto herum ergänzt, es wird also nichts beschnitten. Eine Größenbegrenzung gilt für das gerahmte Bild.</string>
     <string name="tool_export_border_high_bit_note">Ränder gelten für JPEG, Ultra HDR und PNG. Exporte mit hoher Bittiefe enthalten nur das Foto.</string>
     <string name="tool_export_border_preview_cd">Vorschau des Fotos mit dem Rand %1$s</string>
     <string name="tool_export_border_none">Keiner</string>
@@ -225,8 +223,6 @@
     <string name="tool_export_border_mat">Galerie-Passepartout</string>
     <string name="tool_export_border_half">Halbformat-Streifen</string>
     <string name="tool_export_border_rough">Gefeilter Rand</string>
-    <string name="frame_style">Stil</string>
-    <string name="frame_width">Randbreite</string>
     <string name="frame_color">Farbe</string>
     <string name="frame_color_style">Stilvorgabe</string>
     <string name="frame_color_white">Papierweiß</string>
@@ -236,9 +232,6 @@
     <string name="frame_color_photo">Aus dem Foto</string>
     <string name="frame_aspect">Seitenverhältnis</string>
     <string name="frame_aspect_original">Original</string>
-    <string name="frame_aspect_note">Füllt den Rahmen auf dieses Format auf. Das Foto wird nie beschnitten.</string>
-    <string name="frame_strip_color_note">Filmstreifen behalten ihre Filmbasis. Die Farbe füllt den Rand für das Seitenverhältnis.</string>
-    <string name="frame_export_note">Der Rahmen wird beim Export hinzugefügt. Ultra HDR, JPEG und PNG enthalten ihn; Formate mit hoher Bittiefe exportieren das reine Foto.</string>
     <string name="frame_preview_cd">Foto mit dem gewählten Rahmen</string>
     <string name="frame_caption">Bildunterschrift</string>
     <string name="frame_caption_none">Keine</string>
@@ -246,14 +239,8 @@
     <string name="frame_caption_date">Datum</string>
     <string name="frame_caption_stock">Filmsorte</string>
     <string name="frame_caption_custom">Eigene</string>
-    <string name="frame_caption_text">Text der Bildunterschrift</string>
-    <string name="frame_caption_missing">Dieses Foto hat keine Angaben für diese Bildunterschrift, daher wird keine hinzugefügt.</string>
     <string name="frame_font_sans">Serifenlos</string>
     <string name="frame_font_serif">Serif</string>
     <string name="frame_font_mono">Mono</string>
-    <string name="frame_markings">Randbeschriftung</string>
-    <string name="frame_markings_show">Randbeschriftung zeigen</string>
-    <string name="frame_markings_label">Randtext</string>
     <string name="frame_number">Bildnummer</string>
-    <string name="frame_number_note">0 nimmt eine Nummer aus dem Foto.</string>
 </resources>

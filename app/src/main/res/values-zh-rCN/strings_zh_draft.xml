@@ -80,9 +80,7 @@
     <string name="screen_settings_draft_auto">自动草稿尺寸</string>
     <string name="screen_settings_draft_auto_note">从 %1$d px 起按渲染速度调整</string>
     <string name="screen_settings_draft_auto_off_note">手动设置（自动 %1$d px）</string>
-    <string name="screen_settings_update_view">查看新功能</string>
     <string name="screen_settings_auto_update">自动检查更新</string>
-    <string name="screen_settings_auto_update_note">每天最多一次，在打开应用时。只向 GitHub 查询最新版本，不会发送任何关于你或你的照片的信息。</string>
     <string name="update_dialog_title">%1$s 的新功能</string>
     <string name="update_dialog_current">你当前使用的是 %1$s。</string>
     <string name="update_no_notes">此版本没有更新说明。</string>
@@ -162,9 +160,7 @@
     <string name="editor_status_export_preset_saved">已保存导出预设“%1$s”</string>
     <string name="editor_status_export_preset_failed">导出预设：%1$s</string>
     <!-- strings_tools.xml: export borders, presets, sharpening, crop orientation -->
-    <string name="tool_export_border_heading">胶片边框</string>
     <string name="tool_export_border">边框</string>
-    <string name="tool_export_border_note">边框加在照片外围，不会裁掉任何内容。尺寸限制作用于加框后的图像。</string>
     <string name="tool_export_border_high_bit_note">边框适用于 JPEG、Ultra HDR 和 PNG。高位深导出只包含照片本身。</string>
     <string name="tool_export_border_preview_cd">带 %1$s 边框的照片预览</string>
     <string name="tool_export_border_none">无</string>

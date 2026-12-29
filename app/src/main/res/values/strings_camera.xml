@@ -2,11 +2,9 @@
 <!-- Spektrafilm for Android — camera strings. GPLv3. -->
 <resources>
     <string name="camera_action_open">Camera</string>
-    <string name="camera_title">Vora Camera</string>
     <string name="camera_permission_title">Camera access needed</string>
     <string name="camera_permission_body">Allow camera access to shoot RAW DNG and live 3D LUT film previews with Vora.</string>
     <string name="camera_permission_grant">Allow camera</string>
-    <string name="camera_shutter">Take photo</string>
     <string name="camera_switch_facing">Switch camera</string>
     <string name="camera_toggle_grid">Composition grid</string>
     <string name="camera_toggle_lut">Live film LUT preview</string>
@@ -18,7 +16,6 @@
     <string name="camera_badge_jpg">JPG</string>
     <string name="camera_ev_label">EV</string>
     <string name="camera_peek_original">Orig</string>
-    <string name="camera_lut_baking">Preparing Vora LUT…</string>
     <string name="camera_develop_done">Developed · %1$.2fs</string>
     <string name="camera_develop_queue_count">%1$s (%2$d)</string>
     <string name="camera_review_title">Developed Frame</string>

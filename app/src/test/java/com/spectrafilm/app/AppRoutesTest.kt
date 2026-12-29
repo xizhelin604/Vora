@@ -16,6 +16,7 @@ class AppRoutesTest {
             LibraryRoute,
             CameraRoute,
             LensCalibrationRoute,
+            StorageManagementRoute,
             FilmCurvesRoute("kodak_portra_400", "Portra 400"),
             PrintCurvesRoute("kodak_portra_endura", "Endura"),
         )
@@ -32,5 +33,6 @@ class AppRoutesTest {
         assertEquals(listOf("profileId", "displayName"), (0 until print.elementsCount).map(print::getElementName))
         LightboxRoute.serializer()
         EditorRoute.serializer()
+        StorageManagementRoute.serializer()
     }
 }

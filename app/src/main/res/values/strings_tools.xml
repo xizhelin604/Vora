@@ -17,9 +17,7 @@
     <string name="tool_export_dimensions">Dimensions</string>
     <string name="tool_export_long_edge">Long edge (px)</string>
     <string name="tool_export_custom_clamp">Clamped to %1$d–%2$d px; the photo is never enlarged.</string>
-    <string name="tool_export_border_heading">Film border</string>
     <string name="tool_export_border">Border</string>
-    <string name="tool_export_border_note">Added around the photo, so nothing is cropped. A size limit applies to the framed image.</string>
     <string name="tool_export_border_high_bit_note">Borders apply to JPEG, Ultra HDR and PNG. High-bit-depth exports are the bare photo.</string>
     <string name="tool_export_border_preview_cd">Preview of the photo with the %1$s border</string>
     <string name="tool_export_border_none">None</string>
@@ -31,8 +29,6 @@
     <string name="tool_export_border_mat">Gallery mat</string>
     <string name="tool_export_border_half">Half-frame strip</string>
     <string name="tool_export_border_rough">Rough filed edge</string>
-    <string name="frame_style">Style</string>
-    <string name="frame_width">Border width</string>
     <string name="frame_color">Colour</string>
     <string name="frame_color_style">Style default</string>
     <string name="frame_color_white">Paper white</string>
@@ -45,9 +41,6 @@
     <string name="frame_aspect_square">1:1</string>
     <string name="frame_aspect_4_5">4:5</string>
     <string name="frame_aspect_9_16">9:16</string>
-    <string name="frame_aspect_note">Pads the frame to this shape. The photo is never cropped.</string>
-    <string name="frame_strip_color_note">Film strips keep their film base. The colour fills the aspect padding.</string>
-    <string name="frame_export_note">The frame is added on export. Ultra HDR, JPEG and PNG carry it; high-bit-depth formats export the bare photo.</string>
     <string name="frame_preview_cd">Photo with the chosen frame</string>
     <string name="frame_caption">Caption</string>
     <string name="frame_caption_none">None</string>
@@ -55,16 +48,10 @@
     <string name="frame_caption_date">Date</string>
     <string name="frame_caption_stock">Film stock</string>
     <string name="frame_caption_custom">Custom</string>
-    <string name="frame_caption_text">Caption text</string>
-    <string name="frame_caption_missing">This photo has no details for this caption, so none is added.</string>
     <string name="frame_font_sans">Sans</string>
     <string name="frame_font_serif">Serif</string>
     <string name="frame_font_mono">Mono</string>
-    <string name="frame_markings">Edge markings</string>
-    <string name="frame_markings_show">Show edge markings</string>
-    <string name="frame_markings_label">Edge label</string>
     <string name="frame_number">Frame number</string>
-    <string name="frame_number_note">0 takes a number from the photo.</string>
     <string name="tool_export_color_space">Color space</string>
     <string name="tool_export_cctf">Encode color transfer (CCTF)</string>
     <string name="tool_export_cctf_help">On for normal viewing. Off writes scene-linear values (for further grading).</string>

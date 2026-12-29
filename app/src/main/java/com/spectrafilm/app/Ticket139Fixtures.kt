@@ -104,6 +104,8 @@ internal object Ticket139Fixtures {
         cropCenter = 0.43f to 0.57f
         cropSize = 0.62f to 0.38f
         straightenDegrees = -2.5f
+        aspectRatio = GrainAspectRatio.R3_2.id
+        aspectOrientation = GrainAspectOrientation.LANDSCAPE.id
 
         rawWhiteBalance = WhiteBalance.CUSTOM
         rawTemperature = 4_875f

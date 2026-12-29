@@ -221,8 +221,8 @@ internal fun GrainInlineStockPanel(
                         modifier = Modifier
                             .size(30.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .background(SpektraBrand.onCanvas.copy(alpha = 0.08f))
+                            .border(0.6.dp, SpektraBrand.onCanvas.copy(alpha = 0.16f), CircleShape)
                             .clickable(
                                 role = Role.Button,
                                 onClick = {
@@ -244,7 +244,7 @@ internal fun GrainInlineStockPanel(
 
                 HorizontalDivider(
                     thickness = 0.5.dp,
-                    color = Color.White.copy(alpha = 0.12f),
+                    color = SpektraBrand.onCanvas.copy(alpha = 0.12f),
                 )
 
                 // --- Compact Scrollable Card Grid (stays open on tap for rapid A/B comparison) ---
@@ -486,11 +486,11 @@ private fun PrintPaperCompactGrid(
                     .fillMaxWidth()
                     .clip(shape)
                     .background(
-                        if (scanFilm) SpektraBrand.cameraRawBadgeBg else Color.White.copy(alpha = 0.06f),
+                        if (scanFilm) SpektraBrand.cameraRawBadgeBg else SpektraBrand.onCanvas.copy(alpha = 0.06f),
                     )
                     .border(
                         width = if (scanFilm) 0.9.dp else 0.6.dp,
-                        color = if (scanFilm) SpektraBrand.cameraAccentAmber else Color.White.copy(alpha = 0.12f),
+                        color = if (scanFilm) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.12f),
                         shape = shape,
                     )
                     .clickable(role = Role.Switch) { onToggleScanFilm(!scanFilm) }
@@ -511,7 +511,7 @@ private fun PrintPaperCompactGrid(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(
-                            if (scanFilm) SpektraBrand.cameraAccentAmber else Color.White.copy(alpha = 0.16f),
+                            if (scanFilm) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.16f),
                         )
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     contentAlignment = Alignment.Center,
@@ -551,11 +551,11 @@ private fun PrintPaperCompactGrid(
                                 .weight(1f)
                                 .clip(shape)
                                 .background(
-                                    if (active) SpektraBrand.cameraRawBadgeBg else Color.White.copy(alpha = 0.06f),
+                                    if (active) SpektraBrand.cameraRawBadgeBg else SpektraBrand.onCanvas.copy(alpha = 0.06f),
                                 )
                                 .border(
                                     width = if (active) 0.9.dp else 0.5.dp,
-                                    color = if (active) SpektraBrand.cameraAccentAmber else Color.White.copy(alpha = 0.12f),
+                                    color = if (active) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.12f),
                                     shape = shape,
                                 )
                                 .clickable { onSelectPaperGrade(g.label) }
@@ -671,11 +671,11 @@ private fun CompactStockCard(
             .alpha(if (enabled) 1f else 0.34f)
             .clip(cardShape)
             .background(
-                if (selected) SpektraBrand.cameraRawBadgeBg else Color.White.copy(alpha = 0.06f),
+                if (selected) SpektraBrand.cameraRawBadgeBg else SpektraBrand.onCanvas.copy(alpha = 0.06f),
             )
             .border(
                 width = if (selected) 1.dp else 0.6.dp,
-                color = if (selected) SpektraBrand.cameraAccentAmber else Color.White.copy(alpha = 0.12f),
+                color = if (selected) SpektraBrand.cameraAccentAmber else SpektraBrand.onCanvas.copy(alpha = 0.12f),
                 shape = cardShape,
             )
             .then(clickModifier)
