@@ -152,7 +152,7 @@ object Presets {
             remove("digitalZoomRatio")
             remove("rawSensorFullSize")
         }
-        fromJson(look, into)
+        fromJson(look, into, preservePhotoHardwareFields = true)
     }
 
     /**
@@ -637,22 +637,30 @@ object Presets {
         return json
     }
 
-    private fun fromJson(json: JSONObject, s: ParamsState) {
+    private fun fromJson(
+        json: JSONObject,
+        s: ParamsState,
+        preservePhotoHardwareFields: Boolean = false,
+    ) {
         AtomicJsonStore.validate(json)
         val o = migrate(json)
         AtomicJsonStore.validate(o)
         validatePayload(o)
-        applyJson(o, s)
+        applyJson(o, s, preservePhotoHardwareFields)
     }
 
     /** Decode once into detached state so a malformed late field cannot partly mutate live state. */
     private fun validatePayload(json: JSONObject) {
         val detached = ParamsState()
-        applyJson(json, detached)
+        applyJson(json, detached, preservePhotoHardwareFields = false)
         OperationalParamLimits.validate(detached)
     }
 
-    private fun applyJson(o: JSONObject, s: ParamsState) {
+    private fun applyJson(
+        o: JSONObject,
+        s: ParamsState,
+        preservePhotoHardwareFields: Boolean = false,
+    ) {
         val bv = o.i("baselineVersion", 0)
         s.baselineVersion = bv
         s.presetVersion = if (bv > 0) o.i("presetVersion", 0) else 0
@@ -733,7 +741,7 @@ object Presets {
             s.contrast = g.f("contrast", s.contrast)
             s.saturation = g.f("saturation", s.saturation)
             s.vibrance = g.f("vibrance", s.vibrance)
-            s.skinTone = g.f("skinTone", s.skinTone).coerceIn(-100f, 100f)
+            s.skinTone = g.f("skinTone", 0f).coerceIn(-100f, 100f)
             s.gamutCompress = g.f("gamutCompress", s.gamutCompress)
             s.vignette = g.f("vignette", 0f).coerceIn(-100f, 100f)
         }
@@ -750,26 +758,35 @@ object Presets {
             s.cameraLensBlurUm = c.f("lensBlurUm", s.cameraLensBlurUm)
             // Legacy high-contrast / highlightProtectionEv fields in historical Sidecars are
             // deliberately ignored so older negatives load cleanly without applying dark offsets.
-            if (c.has("digitalZoomRatio")) {
-                s.digitalZoomRatio = RawDigitalZoomCrop.sanitizeZoomRatio(c.f("digitalZoomRatio", 1f))
-            }
-            c.optJSONArray("rawSensorFullSize")?.let { sz ->
-                if (sz.length() == 2) {
-                    val fw = sz.optInt(0, 0).coerceAtLeast(0)
-                    val fh = sz.optInt(1, 0).coerceAtLeast(0)
-                    s.rawSensorFullWidth = fw
-                    s.rawSensorFullHeight = fh
+            if (!preservePhotoHardwareFields) {
+                s.digitalZoomRatio = if (c.has("digitalZoomRatio")) {
+                    RawDigitalZoomCrop.sanitizeZoomRatio(c.f("digitalZoomRatio", 1f))
+                } else {
+                    1.0f
                 }
-            }
-            c.optJSONObject("lensCalibration")?.let { lc ->
-                val cal = LensCalibrationOffset(
-                    exposureOffsetEv = lc.f("exposureOffsetEv", 0f),
-                    tempOffset = lc.f("tempOffset", 0f),
-                    tintOffset = lc.f("tintOffset", 0f),
-                ).clamped()
-                s.lensCalibExposureEv = cal.exposureOffsetEv
-                s.lensCalibWbTemp = cal.tempOffset
-                s.lensCalibWbTint = cal.tintOffset
+                val sz = c.optJSONArray("rawSensorFullSize")
+                if (sz != null && sz.length() == 2) {
+                    s.rawSensorFullWidth = sz.optInt(0, 0).coerceAtLeast(0)
+                    s.rawSensorFullHeight = sz.optInt(1, 0).coerceAtLeast(0)
+                } else {
+                    s.rawSensorFullWidth = 0
+                    s.rawSensorFullHeight = 0
+                }
+                val lc = c.optJSONObject("lensCalibration")
+                if (lc != null) {
+                    val cal = LensCalibrationOffset(
+                        exposureOffsetEv = lc.f("exposureOffsetEv", 0f),
+                        tempOffset = lc.f("tempOffset", 0f),
+                        tintOffset = lc.f("tintOffset", 0f),
+                    ).clamped()
+                    s.lensCalibExposureEv = cal.exposureOffsetEv
+                    s.lensCalibWbTemp = cal.tempOffset
+                    s.lensCalibWbTint = cal.tintOffset
+                } else {
+                    s.lensCalibExposureEv = 0f
+                    s.lensCalibWbTemp = 0f
+                    s.lensCalibWbTint = 0f
+                }
             }
             c.optJSONObject("diffusion")?.let { readDiff(it, s.cameraDiffusionState) }
             c.optJSONObject("sceneLatitude")?.let { sl ->
@@ -794,6 +811,23 @@ object Presets {
 
         if (o.has("sourceMeta")) {
             s.sourceCameraMetadata = SourceCameraMetadata.fromJson(o.optJSONObject("sourceMeta"))
+        } else if (!preservePhotoHardwareFields) {
+            s.sourceCameraMetadata = SourceCameraMetadata.EMPTY
+        }
+        // Self-heal Sidecars contaminated by the v1.0.1 cross-photo digitalZoomRatio leak:
+        // GrainCameraController always writes sourceMeta.digitalZoomRatio whenever a capture
+        // legitimately used digital zoom (> 1.01x). If sourceMeta explicitly records an optical
+        // 1.0x capture (focal tags present, digitalZoomRatio absent), any active camera
+        // digitalZoomRatio in the Sidecar is a leaked value from another photo and must be cleared.
+        if (!preservePhotoHardwareFields &&
+            RawDigitalZoomCrop.isActive(s.digitalZoomRatio) &&
+            o.has("sourceMeta") &&
+            s.sourceCameraMetadata.digitalZoomRatio == null &&
+            (s.sourceCameraMetadata.focalLengthMm != null || s.sourceCameraMetadata.equivFocalLength35mm != null)
+        ) {
+            s.digitalZoomRatio = 1.0f
+            s.rawSensorFullWidth = 0
+            s.rawSensorFullHeight = 0
         }
 
         o.optJSONObject("enlarger")?.let { e ->

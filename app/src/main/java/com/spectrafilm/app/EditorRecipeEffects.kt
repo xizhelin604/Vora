@@ -101,6 +101,10 @@ internal suspend fun CoroutineScope.runRecipeRestore(
         is RecipeReadResult.Loaded -> {
             hasRecipe = true
             if (!preserveSessionCursor) {
+                // Reset per-photo framing/hardware/look defaults first so optional keys omitted
+                // by this photo's Sidecar (e.g. 1.0x digitalZoomRatio, legacy aspectRatio) can
+                // never inherit stale values from the previously opened photo.
+                Recipes.resetToDefaults(state, settings, profiles)
                 Presets.decode(restored.document.params, state)
                 rotation = SourceRotation.fromDegrees(restored.document.manualRotationDeg)
                 previewTick++
