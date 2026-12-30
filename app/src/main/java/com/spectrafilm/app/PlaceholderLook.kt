@@ -57,9 +57,16 @@ internal object PlaceholderLook {
         val isOriginal = GrainFilmLibrary.isOriginalLook(state)
         val isNegative = RicohNegativePipeline.isNegativeLook(state)
         val negConfig = if (isNegative) RicohNegativePipeline.buildGradeConfig(state) else null
-        val params = state.toParams(
+        val baseParams = state.toParams(
             previewMaxSizeOverride = renderEdge(thumbnail.width, thumbnail.height, maxEdge),
             skipGrainHalation = true,
+        )
+        val params = GrainAspectRatio.applyToSpektraParams(
+            params = baseParams,
+            imgW = thumbnail.width,
+            imgH = thumbnail.height,
+            aspectRatioId = state.aspectRatio,
+            aspectOrientationId = state.aspectOrientation,
         )
         val cctf = state.savingCctfEncoding
         val saturation = state.saturation

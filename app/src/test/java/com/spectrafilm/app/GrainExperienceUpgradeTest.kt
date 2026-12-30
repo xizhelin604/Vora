@@ -288,4 +288,142 @@ class GrainExperienceUpgradeTest {
             qsTile.getAttributeNS(androidNs, "permission"),
         )
     }
+
+    @Test
+    fun switchingFromZoomedRawToOptical1xRawResetsDigitalZoomAndHardwareState() {
+        // Photo A: digitally zoomed 1.78x RAW with lens calibration, sourceMeta & skinTone.
+        val zoomedState = GrainDefaultLook.createParamsState().apply {
+            digitalZoomRatio = 1.78f
+            rawSensorFullWidth = 4096
+            rawSensorFullHeight = 3072
+            lensCalibExposureEv = 0.25f
+            lensCalibWbTemp = 4f
+            lensCalibWbTint = -2f
+            skinTone = 18f
+            sourceCameraMetadata = SourceCameraMetadata(
+                make = "vivo",
+                model = "V2324A",
+                focalLengthMm = 8.7f,
+                equivFocalLength35mm = 41,
+                digitalZoomRatio = 1.78f,
+            )
+        }
+
+        // Photo B: native 1.0x 3:4 portrait (or 4:3 landscape) RAW whose Sidecar omits digitalZoomRatio.
+        val optical1xSidecar = Presets.encode(
+            GrainDefaultLook.createParamsState().apply {
+                aspectRatio = GrainAspectRatio.R4_3.id
+                aspectOrientation = GrainAspectOrientation.AUTO.id
+                digitalZoomRatio = 1.0f
+                skinTone = 0f
+                sourceCameraMetadata = SourceCameraMetadata(
+                    make = "vivo",
+                    model = "V2324A",
+                    focalLengthMm = 8.7f,
+                    equivFocalLength35mm = 23,
+                    digitalZoomRatio = null,
+                )
+            },
+        )
+        assertFalse(optical1xSidecar.getJSONObject("camera").has("digitalZoomRatio"))
+
+        // 1. Resetting via Presets.encode(ParamsState()) (the exact path of Recipes.resetToDefaults)
+        // must clear digitalZoomRatio, rawSensorFullSize, lensCalibration, sourceMeta & skinTone.
+        val resetTarget = ParamsState().apply {
+            Presets.decode(Presets.encode(zoomedState), this)
+        }
+        assertEquals(1.78f, resetTarget.digitalZoomRatio, 1e-4f)
+        Presets.decode(Presets.encode(ParamsState()), resetTarget)
+        assertEquals(1.0f, resetTarget.digitalZoomRatio, 1e-5f)
+        assertEquals(0, resetTarget.rawSensorFullWidth)
+        assertEquals(0, resetTarget.rawSensorFullHeight)
+        assertEquals(0f, resetTarget.lensCalibExposureEv, 1e-5f)
+        assertEquals(0f, resetTarget.lensCalibWbTemp, 1e-5f)
+        assertEquals(0f, resetTarget.lensCalibWbTint, 1e-5f)
+        assertEquals(0f, resetTarget.skinTone, 1e-5f)
+        assertTrue(resetTarget.sourceCameraMetadata.isEmpty)
+
+        // 2. Decoding Photo B directly onto Photo A's live state must never leak Photo A's 1.78x zoom.
+        Presets.decode(optical1xSidecar, zoomedState)
+        assertEquals(1.0f, zoomedState.digitalZoomRatio, 1e-5f)
+        assertEquals(0, zoomedState.rawSensorFullWidth)
+        assertEquals(0, zoomedState.rawSensorFullHeight)
+        assertEquals(0f, zoomedState.skinTone, 1e-5f)
+        assertEquals(23, zoomedState.sourceCameraMetadata.equivFocalLength35mm)
+
+        // 3. Self-healing: a v1.0.1 Sidecar contaminated with leaked camera.digitalZoomRatio=1.78
+        // while sourceMeta explicitly records optical 1.0x (23mm, no digitalZoomRatio) is healed to 1.0x.
+        val contaminatedSidecar = JSONObject(optical1xSidecar.toString()).apply {
+            getJSONObject("camera").put("digitalZoomRatio", 1.78)
+            getJSONObject("camera").put("rawSensorFullSize", org.json.JSONArray().put(4096).put(3072))
+        }
+        val healed = ParamsState()
+        Presets.decode(contaminatedSidecar, healed)
+        assertEquals(1.0f, healed.digitalZoomRatio, 1e-5f)
+        assertEquals(0, healed.rawSensorFullWidth)
+        assertEquals(0, healed.rawSensorFullHeight)
+
+        // 4. Legitimate zoomed capture (sourceMeta.digitalZoomRatio present) is preserved untouched.
+        val genuineZoomed = ParamsState()
+        Presets.decode(
+            Presets.encode(
+                GrainDefaultLook.createParamsState().apply {
+                    digitalZoomRatio = 1.78f
+                    rawSensorFullWidth = 4096
+                    rawSensorFullHeight = 3072
+                    sourceCameraMetadata = SourceCameraMetadata(
+                        make = "vivo",
+                        model = "V2324A",
+                        focalLengthMm = 8.7f,
+                        equivFocalLength35mm = 41,
+                        digitalZoomRatio = 1.78f,
+                    )
+                },
+            ),
+            genuineZoomed,
+        )
+        assertEquals(1.78f, genuineZoomed.digitalZoomRatio, 1e-4f)
+        assertEquals(4096, genuineZoomed.rawSensorFullWidth)
+        assertEquals(3072, genuineZoomed.rawSensorFullHeight)
+    }
+
+    @Test
+    fun portraitAndLandscapeDefaultAspectZeroExtraCropAndOrientationToggleParity() {
+        val base = GrainDefaultLook.createParamsState().toParams()
+
+        // 3:4 portrait RAW (3072x4096) under 4:3 default across all orientation values -> zero extra crop.
+        for (orient in GrainAspectOrientation.entries) {
+            val res = GrainAspectRatio.applyToSpektraParams(base, 3072, 4096, "4:3", orient.id)
+            assertFalse("3:4 portrait with 4:3 ($orient) must not crop", res.io.crop)
+        }
+
+        // 4:3 landscape RAW (4096x3072) under 4:3 default across all orientation values -> zero extra crop.
+        for (orient in GrainAspectOrientation.entries) {
+            val res = GrainAspectRatio.applyToSpektraParams(base, 4096, 3072, "4:3", orient.id)
+            assertFalse("4:3 landscape with 4:3 ($orient) must not crop", res.io.crop)
+        }
+
+        // Explicit landscape vs portrait toggle on 3:2 for 3:4 portrait RAW (3072x4096):
+        // auto/portrait -> 2:3 vertical (2731x4096), landscape -> 3:2 horizontal (3072x2048).
+        val p32Auto = GrainAspectRatio.applyToSpektraParams(base, 3072, 4096, "3:2", "auto")
+        val p32Portrait = GrainAspectRatio.applyToSpektraParams(base, 3072, 4096, "3:2", "portrait")
+        val p32Landscape = GrainAspectRatio.applyToSpektraParams(base, 3072, 4096, "3:2", "landscape")
+        val boxAuto = engineCropBox(3072, 4096, p32Auto.io.cropCenter, p32Auto.io.cropSize)
+        val boxPortrait = engineCropBox(3072, 4096, p32Portrait.io.cropCenter, p32Portrait.io.cropSize)
+        val boxLandscape = engineCropBox(3072, 4096, p32Landscape.io.cropCenter, p32Landscape.io.cropSize)
+        assertEquals(boxAuto, boxPortrait)
+        assertTrue(boxPortrait.height > boxPortrait.width)
+        assertEquals(2f / 3f, boxPortrait.width.toFloat() / boxPortrait.height.toFloat(), 0.005f)
+        assertTrue(boxLandscape.width > boxLandscape.height)
+        assertEquals(3f / 2f, boxLandscape.width.toFloat() / boxLandscape.height.toFloat(), 0.005f)
+
+        // Preview-scale (768x1024) and full-res export (3072x4096) produce identical normalized aspect ratios.
+        val prev32 = GrainAspectRatio.applyToSpektraParams(base, 768, 1024, "3:2", "landscape")
+        val boxPrev = engineCropBox(768, 1024, prev32.io.cropCenter, prev32.io.cropSize)
+        assertEquals(
+            boxLandscape.width.toFloat() / boxLandscape.height.toFloat(),
+            boxPrev.width.toFloat() / boxPrev.height.toFloat(),
+            0.005f,
+        )
+    }
 }
