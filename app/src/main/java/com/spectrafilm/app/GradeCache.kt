@@ -113,6 +113,8 @@ internal class GradeCache(
         val aspectRatio: String = GrainAspectRatio.DEFAULT_ID,
         val aspectOrientation: String = GrainAspectOrientation.DEFAULT_ID,
         val digitalZoomRatio: Float = 1.0f,
+        val cameraBase: Boolean = false,
+        val capture: CameraBaseMetadata? = null,
     )
 
     /**

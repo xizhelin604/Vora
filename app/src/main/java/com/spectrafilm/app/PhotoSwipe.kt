@@ -156,7 +156,7 @@ internal fun rememberNeighbourBitmap(
         val own = openingState(f.uri)
         // Let the render the user is waiting for go first.
         snapshotFlow { busy() }.first { !it }
-        val rendered = PlaceholderLook.render(context, e, t, own, default) ?: return@produceState
+        val rendered = PlaceholderLook.render(context, e, t, own, default, rawSource = f.raw) ?: return@produceState
         val active = isActive
         if (active) value = f.uri to rendered.bitmap
         PlaceholderLook.report(rendered, published = active, cancelled = !active)

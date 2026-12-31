@@ -59,6 +59,13 @@ internal class EditorScreenState {
 
     val publicationGate = RenderPublicationGate()
 
+    // Atomic per-photo presentation lock (EditorPreviewLock.kt): binds photoId + generation,
+    // gates rendering on Sidecar completion, and keeps saved finished renders locked on canvas
+    // until the final settled frame for the current photo is ready.
+    val previewLockState: MutableState<EditorPreviewLockState> =
+        mutableStateOf(EditorPreviewLockState())
+    val previewLock = EditorPreviewLock { next -> previewLockState.value = next }
+
     // The rendered preview and the compare "before" frame.
     val previewState: MutableState<Bitmap?> = mutableStateOf(null)
     val beforePreviewState: MutableState<Bitmap?> = mutableStateOf(null)
@@ -126,6 +133,7 @@ internal class EditorScreenState {
 
     /** Retire every source-derived resource before committing a different source identity. */
     fun retireSourceResources(zoom: EditorZoomController) {
+        previewLock.invalidate()
         publicationGate.invalidate()
         sourceCache.invalidate()
         zoomSourceCache.invalidate()

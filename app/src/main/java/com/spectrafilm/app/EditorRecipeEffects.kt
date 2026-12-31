@@ -28,6 +28,8 @@ internal suspend fun CoroutineScope.runRecipeRestore(
     ctx: Context,
     settings: AppSettings,
     recipeKey: String?,
+    expectedPhotoId: String?,
+    expectedGeneration: Long,
     recipeRepo: RecipeRepository,
     restoredRecipeKey: String?,
     lastRestoredKeyState: MutableState<String?>,
@@ -56,6 +58,7 @@ internal suspend fun CoroutineScope.runRecipeRestore(
     var rotation by rotationState
     var status by statusState
     if (!recipeReady) return
+    if (!screen.previewLock.isCurrent(expectedPhotoId, expectedGeneration)) return
     if (recipeKey == null) {
         hasRecipe = false
         recipeAccess = EditorRecipeAccess.None
@@ -67,11 +70,11 @@ internal suspend fun CoroutineScope.runRecipeRestore(
             committedSnapshot = null
             restoring = true
         }
+        screen.previewLock.markSidecarReady(expectedPhotoId, expectedGeneration)
         return
     }
     val preserveSessionCursor = recipeKey == restoredRecipeKey
     val sourceChanged = recipeKey != lastRestoredKey
-    lastRestoredKey = recipeKey
     // New source: undo must never cross images. Drop the history and re-baseline so
     // the just-restored/default state for THIS image is the empty-history baseline
     // (canUndo=false). `restoring` makes the next capture settle adopt the new
@@ -84,6 +87,7 @@ internal suspend fun CoroutineScope.runRecipeRestore(
     // Submission itself happens on Main and is process-owned. If an old Activity already
     // submitted an autosave, FIFO guarantees this recreated restore reads after its commit.
     var restored: RecipeReadResult
+    var classifiedAccess: EditorRecipeAccess
     while (true) {
         val pendingRestore = RecipeWorkRuntime.submit {
             val before = recipeRepo.generation(recipeKey)
@@ -91,12 +95,18 @@ internal suspend fun CoroutineScope.runRecipeRestore(
             Triple(before, result, recipeRepo.generation(recipeKey))
         }
         val (before, result, after) = pendingRestore.await()
+        if (!screen.previewLock.isCurrent(expectedPhotoId, expectedGeneration)) return
         val classified = classifyEditorRecipeAccess(recipeKey, before, after, result)
-        recipeAccess = classified
-        if (classified is EditorRecipeAccess.Pending) continue
+        if (classified is EditorRecipeAccess.Pending) {
+            recipeAccess = classified
+            continue
+        }
+        classifiedAccess = classified
         restored = result
         break
     }
+    if (!screen.previewLock.isCurrent(expectedPhotoId, expectedGeneration)) return
+    lastRestoredKey = recipeKey
     when (restored) {
         is RecipeReadResult.Loaded -> {
             hasRecipe = true
@@ -107,6 +117,10 @@ internal suspend fun CoroutineScope.runRecipeRestore(
                 Recipes.resetToDefaults(state, settings, profiles)
                 Presets.decode(restored.document.params, state)
                 rotation = SourceRotation.fromDegrees(restored.document.manualRotationDeg)
+            }
+            recipeAccess = classifiedAccess
+            screen.previewLock.markSidecarReady(expectedPhotoId, expectedGeneration)
+            if (!preserveSessionCursor) {
                 previewTick++
                 snackbarHost.currentSnackbarData?.dismiss()
                 snackbarHost.showSnackbar(
@@ -120,8 +134,10 @@ internal suspend fun CoroutineScope.runRecipeRestore(
             if (!preserveSessionCursor) {
                 Recipes.resetToDefaults(state, settings, profiles)
                 rotation = SourceRotation.NONE
-                previewTick++
             }
+            recipeAccess = classifiedAccess
+            screen.previewLock.markSidecarReady(expectedPhotoId, expectedGeneration)
+            if (!preserveSessionCursor) previewTick++
             Diag.w("recipe quarantined: ${restored.reason}")
             snackbarHost.currentSnackbarData?.dismiss()
             snackbarHost.showSnackbar(
@@ -134,8 +150,10 @@ internal suspend fun CoroutineScope.runRecipeRestore(
             if (!preserveSessionCursor) {
                 Recipes.resetToDefaults(state, settings, profiles)
                 rotation = SourceRotation.NONE
-                previewTick++
             }
+            recipeAccess = classifiedAccess
+            screen.previewLock.markSidecarReady(expectedPhotoId, expectedGeneration)
+            if (!preserveSessionCursor) previewTick++
             // A photo opened for the first time: offer the previous photo's look once.
             // Launched so the snackbar's wait doesn't hold up the restore; a new source
             // restarts this effect, which cancels a stale offer with it.
@@ -146,8 +164,10 @@ internal suspend fun CoroutineScope.runRecipeRestore(
             if (!preserveSessionCursor) {
                 Recipes.resetToDefaults(state, settings, profiles)
                 rotation = SourceRotation.NONE
-                previewTick++
             }
+            recipeAccess = classifiedAccess
+            screen.previewLock.markSidecarReady(expectedPhotoId, expectedGeneration)
+            if (!preserveSessionCursor) previewTick++
             status = ctx.getString(R.string.editor_status_recipe_newer_version, restored.version)
             snackbarHost.currentSnackbarData?.dismiss()
             snackbarHost.showSnackbar(
@@ -161,8 +181,10 @@ internal suspend fun CoroutineScope.runRecipeRestore(
             if (!preserveSessionCursor) {
                 Recipes.resetToDefaults(state, settings, profiles)
                 rotation = SourceRotation.NONE
-                previewTick++
             }
+            recipeAccess = classifiedAccess
+            screen.previewLock.markSidecarReady(expectedPhotoId, expectedGeneration)
+            if (!preserveSessionCursor) previewTick++
             val reason = when (restored) {
                 is RecipeReadResult.CorruptQuarantineFailed -> restored.reason
                 is RecipeReadResult.IoFailure -> restored.reason

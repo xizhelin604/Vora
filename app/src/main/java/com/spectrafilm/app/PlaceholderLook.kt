@@ -40,6 +40,22 @@ internal object PlaceholderLook {
     class Look(val bitmap: Bitmap, val renderId: Long)
 
     /**
+     * Normalize [linear] through [CameraBaseRender] when rendering a preview/placeholder of a
+     * `baselineVersion = 2` RAW source so `autoExposure = false` looks (Clear/Alpine/Mono/Negative/
+     * Original) never evaluate raw ~3-stop underexposed sensor data. Strictly a no-op for
+     * historical `baselineVersion = 0/1` photos and non-RAW sources.
+     */
+    internal fun normalizeLinearForPreview(
+        linear: LinearImage,
+        state: ParamsState,
+        rawSource: Boolean,
+    ): Boolean {
+        if (!rawSource || state.baselineVersion != CameraBaseRender.VERSION) return false
+        CameraBaseRender.apply(linear, state.sourceCameraMetadata.cameraBase)
+        return true
+    }
+
+    /**
      * Render [thumbnail] in the look of [state]'s current settings. Returns null on any
      * failure: the plain thumbnail then simply stays up, as before. The render is small and
      * runs to completion even if the caller is cancelled, so the caller always gets the
@@ -52,11 +68,14 @@ internal object PlaceholderLook {
         state: ParamsState,
         default: CoroutineDispatcher,
         maxEdge: Int = RENDER_EDGE_PX,
+        rawSource: Boolean = false,
     ): Look? {
         // Read the Compose-backed settings on the caller's (main) thread.
         val isOriginal = GrainFilmLibrary.isOriginalLook(state)
         val isNegative = RicohNegativePipeline.isNegativeLook(state)
         val negConfig = if (isNegative) RicohNegativePipeline.buildGradeConfig(state) else null
+        val applyCameraBase = rawSource && state.baselineVersion == CameraBaseRender.VERSION
+        val cameraBaseMeta = if (applyCameraBase) state.sourceCameraMetadata.cameraBase else null
         val baseParams = state.toParams(
             previewMaxSizeOverride = renderEdge(thumbnail.width, thumbnail.height, maxEdge),
             skipGrainHalation = true,
@@ -93,6 +112,9 @@ internal object PlaceholderLook {
                 }
                 val startNs = System.nanoTime()
                 bitmapToLinearProPhoto(src).use { linear ->
+                    if (applyCameraBase) {
+                        CameraBaseRender.apply(linear, cameraBaseMeta)
+                    }
                     applyPreEngineColour(
                         ctx, linear, creativeTemp, creativeTint,
                         !isOriginal && balanceToFilmStock, filmProfile,

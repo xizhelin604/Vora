@@ -69,6 +69,8 @@ internal fun EditorPreviewEffects(
 ) {
     val previewTickState = screen.previewTickState
     val publicationGate = screen.publicationGate
+    val previewLock = screen.previewLock
+    val lockSnapshot by screen.previewLockState
     val gradeCache = screen.gradeCache
     val sourceCache = screen.sourceCache
     val previewState = screen.previewState
@@ -121,7 +123,15 @@ internal fun EditorPreviewEffects(
     // previewTick++ rescues that by accident; the key makes it deliberate.
     // Honest scope: this was written while chasing a cold-start hang and did NOT fix it.
     // It closes a real race that is simply not the one observed there.
-    LaunchedEffect(previewTick, sourceRenderAllowed, engine) {
+    LaunchedEffect(
+        previewTick,
+        sourceRenderAllowed,
+        engine,
+        lockSnapshot.photoId,
+        lockSnapshot.generation,
+        lockSnapshot.sidecarReady,
+        lockSnapshot.finalFrameReady,
+    ) {
         runDraftPreviewPass(
             dispatchers,
             draftSuppressed = { toolVm.current.anyOverlayOpen || viewerVm.current.compare },
@@ -130,6 +140,9 @@ internal fun EditorPreviewEffects(
             sourceRenderAllowed = sourceRenderAllowed,
             previewRevision = previewRevision,
             publicationGate = publicationGate,
+            previewLock = previewLock,
+            expectedPhotoId = lockSnapshot.photoId,
+            expectedGeneration = lockSnapshot.generation,
             gradeCache = gradeCache,
             interacting = interacting,
             settings = settings,
@@ -177,7 +190,14 @@ internal fun EditorPreviewEffects(
     // to the full-resolution result instead of a separate coarse pass.
     // Keyed on engine for the same reason as the draft effect above: without it a cold
     // start that composes before the native engine is ready never renders at all.
-    LaunchedEffect(previewTick, sourceRenderAllowed, engine) {
+    LaunchedEffect(
+        previewTick,
+        sourceRenderAllowed,
+        engine,
+        lockSnapshot.photoId,
+        lockSnapshot.generation,
+        lockSnapshot.sidecarReady,
+    ) {
         runFinalPreviewPass(
             dispatchers,
             ctx = ctx,
@@ -185,6 +205,9 @@ internal fun EditorPreviewEffects(
             sourceRenderAllowed = sourceRenderAllowed,
             previewRevision = previewRevision,
             publicationGate = publicationGate,
+            previewLock = previewLock,
+            expectedPhotoId = lockSnapshot.photoId,
+            expectedGeneration = lockSnapshot.generation,
             gradeCache = gradeCache,
             zoomPrewarmEligible = zoomPrewarmEligible,
             gradeCacheKey = ::gradeCacheKey,
@@ -211,12 +234,22 @@ internal fun EditorPreviewEffects(
     // bake a 33³ .cube of the current look and keep it + the linear proxy for the GPU
     // path. The proxy decode is a cache hit (the main effect already loaded it), so this
     // adds only the LUT bake. Cancelled/replaced cleanly when previewTick advances.
-    LaunchedEffect(previewTick, gpuEnabled, sourceRenderAllowed) {
+    LaunchedEffect(
+        previewTick,
+        gpuEnabled,
+        sourceRenderAllowed,
+        lockSnapshot.photoId,
+        lockSnapshot.generation,
+        lockSnapshot.sidecarReady,
+    ) {
         runGpuPreviewFeed(
             dispatchers,
             state = state,
             sourceRenderAllowed = sourceRenderAllowed,
             gpuEnabled = gpuEnabled,
+            previewLock = previewLock,
+            expectedPhotoId = lockSnapshot.photoId,
+            expectedGeneration = lockSnapshot.generation,
             loadSourceCachedForPreview = loadSourceCachedForPreview,
             engineState = engineState,
             gpuGainState = gpuGainState,
@@ -254,6 +287,7 @@ internal fun EditorPreviewEffects(
     // with each other and with toParams(), and did not. Until that lands, if you
     // add a post-engine control you must add it to ALL THREE effects below.
     LaunchedEffect(snapshot, sourceUri, sourceKind, rotation,
+        state.baselineVersion, state.sourceCameraMetadata,
         state.grainPresetId, state.presetVersion, state.vignette,
         state.rawWhiteBalance, state.rawTemperature, state.rawTint,
         state.rawHotPixels, state.rawChromaNoise, state.straightenDegrees,
@@ -351,6 +385,8 @@ internal fun buildPreviewGradeCacheKey(
             aspectRatio = if (cropOpen) GrainAspectRatio.DEFAULT_ID else state.aspectRatio,
             aspectOrientation = if (cropOpen) GrainAspectOrientation.DEFAULT_ID else state.aspectOrientation,
             digitalZoomRatio = RawDigitalZoomCrop.sanitizeZoomRatio(state.digitalZoomRatio),
+            cameraBase = state.baselineVersion == CameraBaseRender.VERSION,
+            capture = state.sourceCameraMetadata.cameraBase,
         ),
         originalMode = GrainFilmLibrary.isOriginalLook(state),
         negativeDigitalOnly = negRoute == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY,

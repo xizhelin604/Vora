@@ -53,6 +53,8 @@ internal fun rememberEditorPhotoBrowse(
     previewBusyState: State<Boolean>,
     interacting: State<Boolean>,
     previewTick: Int,
+    previewLock: EditorPreviewLock,
+    previewLockState: EditorPreviewLockState,
     incomingImageIntent: MutableState<Intent?>,
     onSelectFrame: ((BrowseFrame) -> Unit)? = null,
 ): EditorPhotoBrowse {
@@ -71,9 +73,26 @@ internal fun rememberEditorPhotoBrowse(
     // photo until that photo's own graded thumbnail is ready, so the hand-off never steps
     // back to the plain thumbnail (film look -> plain -> film look).
     var swipeHandoff by remember { mutableStateOf<Pair<String, Bitmap>?>(null) }
-    LaunchedEffect(sourceUri, sourceKind, sourceAuthorizationRequired) {
+    LaunchedEffect(
+        sourceUri,
+        sourceKind,
+        sourceAuthorizationRequired,
+        previewLockState.photoId,
+        previewLockState.generation,
+        previewLockState.hasSavedFinishedCache,
+    ) {
+        val expectedPhotoId = previewLockState.photoId
+        val expectedGeneration = previewLockState.generation
         val handoff = swipeHandoff?.takeIf { it.first == sourceUri?.toString() }?.second
         swipeHandoff = null
+        // When the target photo already has a saved developed render cache on disk, keep
+        // the canvas locked on that authentic finished photo until the settled final render
+        // arrives — never load raw/ungraded DNG provider thumbnails or flash PlaceholderLook.
+        if (!previewLock.canPublishIntermediatePlaceholder(expectedPhotoId, expectedGeneration)) {
+            openPlaceholder = null
+            placeholderSource = null
+            return@LaunchedEffect
+        }
         openPlaceholder = handoff?.takeIf { !it.isRecycled && preview == null }
         val seeded = openPlaceholder != null
         placeholderSource = null
@@ -86,29 +105,55 @@ internal fun rememberEditorPhotoBrowse(
             dispatchers.io,
             rawSource = sourceKind == SourceKind.RAW,
         ) { bmp ->
-            // A render that already landed wins; a late thumbnail never covers it.
-            if (preview == null) {
+            // A render that already landed, a source switch, or a saved-cache lock wins.
+            if (
+                preview == null &&
+                previewLock.canPublishIntermediatePlaceholder(expectedPhotoId, expectedGeneration)
+            ) {
                 // A graded swipe hand-off stays up; the look effect below replaces it.
                 if (!seeded) openPlaceholder = bmp
                 placeholderSource = bmp
+            } else if (!bmp.isRecycled) {
+                bmp.recycle()
             }
         }
     }
     // Give the stand-in the photo's film look (PlaceholderLook), so the real render changes
-    // only detail when it lands. Re-runs for a better thumbnail, when the engine becomes
-    // ready (a thumbnail that beat the engine still gets its look) and on every settings
-    // change (a recipe restore that lands after the thumbnail re-grades it).
-    LaunchedEffect(placeholderSource, engine, previewTick) {
+    // only detail when it lands. Strictly gated on Sidecar readiness + (photoId, generation)
+    // and skipped whenever a saved finished render already backs the canvas.
+    LaunchedEffect(
+        placeholderSource,
+        engine,
+        previewTick,
+        previewLockState.photoId,
+        previewLockState.generation,
+        previewLockState.sidecarReady,
+        previewLockState.hasSavedFinishedCache,
+    ) {
+        val expectedPhotoId = previewLockState.photoId
+        val expectedGeneration = previewLockState.generation
         val src = placeholderSource ?: return@LaunchedEffect
         val e = engine ?: return@LaunchedEffect
         if (preview != null) return@LaunchedEffect
+        if (!previewLock.canRunPlaceholderLook(expectedPhotoId, expectedGeneration)) return@LaunchedEffect
         val look = PlaceholderLook.render(
-            ctx.applicationContext, e, src, state, dispatchers.default,
+            ctx.applicationContext,
+            e,
+            src,
+            state,
+            dispatchers.default,
+            rawSource = sourceKind == SourceKind.RAW,
         ) ?: return@LaunchedEffect
-        // Dropped if this effect was restarted meanwhile, or the real render won.
+        // Dropped if this effect was restarted meanwhile, the photo switched, or the real render won.
         val cancelled = !isActive
-        val published = !cancelled && preview == null
-        if (published) openPlaceholder = look.bitmap
+        val published = !cancelled &&
+            preview == null &&
+            previewLock.canRunPlaceholderLook(expectedPhotoId, expectedGeneration)
+        if (published) {
+            openPlaceholder = look.bitmap
+        } else if (!look.bitmap.isRecycled) {
+            look.bitmap.recycle()
+        }
         PlaceholderLook.report(look, published = published, cancelled = cancelled)
     }
     // Resolve the active browse filmstrip: prefer PhotoBrowse.frames when it contains the

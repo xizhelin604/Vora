@@ -30,9 +30,6 @@ import com.spectrafilm.app.lightbox.LightboxThumbCache
 import com.spectrafilm.engine.LinearImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -198,24 +195,34 @@ internal fun PreviewRegion(
             !compareMode && !(peekOriginal && before != null) && !showClipping && !gpuBroken && !gpuZoomHandoff
         LaunchedEffect(gpuActive) { if (gpuActive) zoomed = false }
 
-        val revealAlpha = remember { Animatable(1f) }
-        LaunchedEffect(placeholder != null, bmp != null) {
-            when {
-                placeholder != null && bmp == null -> revealAlpha.snapTo(0f)
-                placeholder != null -> revealAlpha.animateTo(1f, tween(OPEN_PLACEHOLDER_FADE_MS))
-                else -> revealAlpha.snapTo(1f)
-            }
-        }
+        // Zero-black-flash layer handoff state:
+        //   1. Keep the 100%-opaque static underlay (saved render or openPlaceholder) pinned
+        //      underneath until the active ZoomableImage completes its first draw pass (so
+        //      switching from saved render -> freshly settled preview never exposes canvas black).
+        //   2. Keep an opaque static cover above GpuPreviewSurface (SurfaceView punch-hole)
+        //      until LutRenderer finishes uploading textures and drawing its first GL frame.
+        var previewSurfaceReady by remember(currentSourceKey, bmp != null) { mutableStateOf(false) }
+        var gpuFirstFrameRendered by remember(currentSourceKey, gpuActive) { mutableStateOf(false) }
+        val effectivePreviewDrawn = previewSurfaceReady || (bmp != null && compareMode && before != null && !peekOriginal)
 
         val activeFrame = browseFrames.getOrNull(currentBrowseIndex)
-        val activePhotoContent: @Composable () -> Unit = {
+            ?: currentSourceKey?.let { BrowseFrame(it, raw = true) }
+        val activePhotoContent: @Composable (showSavedFallback: Boolean) -> Unit = { showSavedFallback ->
             Box(
                 Modifier
                     .fillMaxSize()
                     .padding(bottom = controlsBottomInset),
                 contentAlignment = Alignment.Center,
             ) {
-                if (bmp == null && placeholder == null && !gpuActive && activeFrame != null) {
+                val keepSavedFallback = shouldKeepSavedUnderlay(
+                    isCurrentPage = true,
+                    hasPreview = bmp != null,
+                    previewFirstFrameDrawn = effectivePreviewDrawn,
+                    hasPlaceholder = placeholder != null,
+                    gpuActive = gpuActive,
+                    gpuFirstFrameRendered = gpuFirstFrameRendered,
+                )
+                if (showSavedFallback && keepSavedFallback && activeFrame != null) {
                     PagerNeighbourFramePage(
                         frame = activeFrame,
                         fitTopInset = fitTopInset,
@@ -223,7 +230,7 @@ internal fun PreviewRegion(
                         controlsBottomInset = 0.dp,
                     )
                 }
-                if (placeholder != null && !gpuActive) {
+                if (placeholder != null && !gpuActive && !effectivePreviewDrawn) {
                     Image(
                         bitmap = placeholder.asImageBitmap(),
                         contentDescription = null,
@@ -234,28 +241,50 @@ internal fun PreviewRegion(
                     )
                 }
                 when {
-                    gpuActive -> GpuPreviewSurface(
-                        proxy = gpuProxy,
-                        lut = gpuLut,
-                        exposureGain = gpuGain,
-                        modifier = Modifier.fillMaxSize(),
-                        onPointPicked = onPointPicked,
-                        onZoomStart = { gpuZoomHandoff = true; gpuZoomInitial = 1f },
-                        onZoomIn = { gpuZoomHandoff = true; gpuZoomInitial = 2f },
-                        zoomRequests = zoomRequests,
-                        onUnavailable = {
-                            gpuBroken = true
-                            Diag.w("gpu surface unavailable (GL program build failed) -> CPU preview")
-                        },
-                    )
+                    gpuActive -> {
+                        GpuPreviewSurface(
+                            proxy = gpuProxy,
+                            lut = gpuLut,
+                            exposureGain = gpuGain,
+                            modifier = Modifier.fillMaxSize(),
+                            onPointPicked = onPointPicked,
+                            onZoomStart = { gpuZoomHandoff = true; gpuZoomInitial = 1f },
+                            onZoomIn = { gpuZoomHandoff = true; gpuZoomInitial = 2f },
+                            zoomRequests = zoomRequests,
+                            onUnavailable = {
+                                gpuBroken = true
+                                Diag.w("gpu surface unavailable (GL program build failed) -> CPU preview")
+                            },
+                            onFirstFrameRendered = { gpuFirstFrameRendered = true },
+                        )
+                        if (shouldKeepGpuCover(gpuActive = true, gpuFirstFrameRendered = gpuFirstFrameRendered)) {
+                            val coverImage = bmp?.let { rememberLeasedImage(it) }
+                                ?: placeholder?.takeIf { !it.isRecycled }?.asImageBitmap()
+                            if (coverImage != null) {
+                                Image(
+                                    bitmap = coverImage,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(top = fitTopInset, bottom = fitBottomInset),
+                                )
+                            } else if (activeFrame != null) {
+                                PagerNeighbourFramePage(
+                                    frame = activeFrame,
+                                    fitTopInset = fitTopInset,
+                                    fitBottomInset = fitBottomInset,
+                                    controlsBottomInset = 0.dp,
+                                )
+                            }
+                        }
+                    }
                     bmp != null && compareMode && before != null && !peekOriginal ->
                         CompareSlider(before = before, after = bmp)
                     bmp != null -> ZoomableImage(
                         bitmap = bmp,
                         overlay = clipMask,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = revealAlpha.value },
+                        modifier = Modifier.fillMaxSize(),
                         initialScale = gpuZoomInitial,
                         zoomRequests = zoomRequests,
                         onPointPicked = onPointPicked,
@@ -271,6 +300,11 @@ internal fun PreviewRegion(
                         onMultiTouchChange = { multiTouchActive = it },
                         onPeekingChange = { peekingOriginal = it },
                         resetKey = currentSourceKey,
+                        onBitmapDrawn = { drawn ->
+                            if (drawn === bmp) {
+                                previewSurfaceReady = true
+                            }
+                        },
                     )
                     placeholder != null || activeFrame != null -> Unit
                     else -> Text(
@@ -337,24 +371,36 @@ internal fun PreviewRegion(
                 key = { page -> browseFrames.getOrNull(page)?.uri ?: "page_$page" },
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
-                if (page == currentBrowseIndex) {
-                    activePhotoContent()
-                } else {
-                    val frame = browseFrames.getOrNull(page)
-                    if (frame != null) {
+                val frame = browseFrames.getOrNull(page)
+                val isCurrentPage = page == currentBrowseIndex
+                Box(Modifier.fillMaxSize()) {
+                    // Keep PagerNeighbourFramePage at the exact same Compose call site before and
+                    // after settling onto this page so its already-decoded saved render stays
+                    // pinned on screen at alpha=1f with zero reload/blank gap until the newly
+                    // settled ZoomableImage (or GPU preview) finishes drawing its first frame.
+                    val keepSavedUnderlay = shouldKeepSavedUnderlay(
+                        isCurrentPage = isCurrentPage,
+                        hasPreview = bmp != null,
+                        previewFirstFrameDrawn = effectivePreviewDrawn,
+                        hasPlaceholder = placeholder != null,
+                        gpuActive = gpuActive,
+                        gpuFirstFrameRendered = gpuFirstFrameRendered,
+                    )
+                    if (frame != null && keepSavedUnderlay) {
                         PagerNeighbourFramePage(
                             frame = frame,
                             fitTopInset = fitTopInset,
                             fitBottomInset = fitBottomInset,
                             controlsBottomInset = controlsBottomInset,
                         )
-                    } else {
-                        Box(Modifier.fillMaxSize())
+                    }
+                    if (isCurrentPage) {
+                        activePhotoContent(false)
                     }
                 }
             }
         } else {
-            activePhotoContent()
+            activePhotoContent(true)
         }
 
         // Compact translucent histogram overlaid at the TOP EDGE of the preview.
@@ -495,3 +541,37 @@ internal fun decodeFileBounded(path: String, maxEdge: Int): Bitmap? = runCatchin
     }
     BitmapFactory.decodeFile(path, opts)
 }.getOrNull()
+
+/**
+ * Pure gate deciding whether the 100%-opaque saved-render underlay ([PagerNeighbourFramePage])
+ * must stay pinned underneath the active darkroom canvas to guarantee zero black-background bleed.
+ *
+ * - Off-current pager pages always keep their saved render visible for smooth sideways swiping.
+ * - On the active page:
+ *   - While GPU preview is active, keep the static underlay until the GL surface reports its first
+ *     uploaded & drawn frame (when no other placeholder covers it).
+ *   - While CPU preview is active, keep the saved underlay until [hasPreview] is true AND
+ *     [previewFirstFrameDrawn] confirms the replacement frame has actually completed its first draw.
+ */
+internal fun shouldKeepSavedUnderlay(
+    isCurrentPage: Boolean,
+    hasPreview: Boolean,
+    previewFirstFrameDrawn: Boolean,
+    hasPlaceholder: Boolean,
+    gpuActive: Boolean,
+    gpuFirstFrameRendered: Boolean,
+): Boolean {
+    if (!isCurrentPage) return true
+    if (gpuActive) return !gpuFirstFrameRendered && !hasPlaceholder
+    if (hasPlaceholder) return false
+    return !hasPreview || !previewFirstFrameDrawn
+}
+
+/**
+ * Pure gate deciding whether an opaque static cover must sit above [GpuPreviewSurface]
+ * (a SurfaceView punch-hole) until [LutRenderer] completes its first textured draw pass.
+ */
+internal fun shouldKeepGpuCover(
+    gpuActive: Boolean,
+    gpuFirstFrameRendered: Boolean,
+): Boolean = gpuActive && !gpuFirstFrameRendered

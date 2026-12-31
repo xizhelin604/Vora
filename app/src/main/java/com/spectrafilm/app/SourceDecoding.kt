@@ -453,7 +453,11 @@ internal suspend fun decodeSourceRequestDiskCached(
                 "proxy disk cache hit ${hit.image.width}x${hit.image.height} " +
                     "ms=${(System.nanoTime() - startNs) / 1_000_000L}",
             )
-            SourceDecodeResult(hit.image, hit.usedPlatformFallback)
+            SourceDecodeResult(
+                image = hit.image,
+                usedPlatformFallback = hit.usedPlatformFallback,
+                cameraBaseApplied = request.cameraBase && !hit.usedPlatformFallback,
+            )
         } else {
             val decoded = decodeSourceRequest(request, maxEdge, io)
             // Blocking and non-throwing: no cancellation point between the decode and return.
