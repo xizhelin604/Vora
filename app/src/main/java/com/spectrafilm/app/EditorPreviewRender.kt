@@ -36,6 +36,9 @@ internal suspend fun CoroutineScope.runDraftPreviewPass(
     sourceRenderAllowed: Boolean,
     previewRevision: Long,
     publicationGate: RenderPublicationGate,
+    previewLock: EditorPreviewLock,
+    expectedPhotoId: String?,
+    expectedGeneration: Long,
     gradeCache: GradeCache,
     interacting: MutableState<Boolean>,
     settings: AppSettings,
@@ -48,6 +51,7 @@ internal suspend fun CoroutineScope.runDraftPreviewPass(
     val engine by engineState
     var preview by previewState
     if (!sourceRenderAllowed) return
+    if (!previewLock.canPublishDraft(expectedPhotoId, expectedGeneration)) return
     val publicationTicket = publicationGate.begin(
         previewRevision,
         RenderPublicationPriority.DRAFT,
@@ -112,7 +116,10 @@ internal suspend fun CoroutineScope.runDraftPreviewPass(
         }
         gradeResult.onSuccess { bmp ->
             withContext(dispatchers.main) {
-                if (publicationGate.tryClaim(publicationTicket)) {
+                if (
+                    previewLock.canPublishDraft(expectedPhotoId, expectedGeneration) &&
+                    publicationGate.tryClaim(publicationTicket)
+                ) {
                     preview = bmp
                 } else if (!bmp.isRecycled) {
                     bmp.recycle()
@@ -225,14 +232,24 @@ internal suspend fun CoroutineScope.runDraftPreviewPass(
             }
         }
     }
-    if (!isActive || !publicationGate.tryClaim(publicationTicket)) {
+    if (
+        !isActive ||
+        !previewLock.canPublishDraft(expectedPhotoId, expectedGeneration) ||
+        !publicationGate.tryClaim(publicationTicket)
+    ) {
         SimResult.reportOutcome(renderId, AppRenderOutcome.SUPERSEDED)
         draftResult.getOrNull()?.let { if (!it.isRecycled) it.recycle() }
         return
     }
     draftResult.onSuccess { bmp ->
         try {
-            withContext(dispatchers.main) { preview = bmp }
+            withContext(dispatchers.main) {
+                if (previewLock.canPublishDraft(expectedPhotoId, expectedGeneration)) {
+                    preview = bmp
+                } else if (!bmp.isRecycled) {
+                    bmp.recycle()
+                }
+            }
             SimResult.reportOutcome(renderId, AppRenderOutcome.CONSUMED)
         } catch (cancelled: CancellationException) {
             SimResult.reportOutcome(renderId, AppRenderOutcome.SUPERSEDED)
@@ -254,6 +271,9 @@ internal suspend fun CoroutineScope.runFinalPreviewPass(
     sourceRenderAllowed: Boolean,
     previewRevision: Long,
     publicationGate: RenderPublicationGate,
+    previewLock: EditorPreviewLock,
+    expectedPhotoId: String?,
+    expectedGeneration: Long,
     gradeCache: GradeCache,
     zoomPrewarmEligible: Boolean,
     gradeCacheKey: (Int) -> GradeCache.Key,
@@ -283,11 +303,13 @@ internal suspend fun CoroutineScope.runFinalPreviewPass(
     var renderErr by renderErrState
     var status by statusState
     if (!sourceRenderAllowed) return
+    if (!previewLock.canStartRender(expectedPhotoId, expectedGeneration)) return
     val e = engine ?: return
     val previewProbeLabel = editorProbe.sourceProbeLabel(sourceState.value.uri)
     // Responsive settle debounce: coalesces dial/slider drag bursts while keeping discrete
     // taps (film/paper switch, double-tap zero) crisp and immediate.
     delay(260)
+    if (!previewLock.canStartRender(expectedPhotoId, expectedGeneration)) return
     val publicationTicket = publicationGate.begin(
         previewRevision,
         RenderPublicationPriority.SETTLE,
@@ -534,12 +556,20 @@ internal suspend fun CoroutineScope.runFinalPreviewPass(
         }
         decoding = false
         if (completionProbeHandled) return
-        val publicationClaimed = publicationGate.tryClaim(publicationTicket)
+        val lockCurrent = previewLock.canStartRender(expectedPhotoId, expectedGeneration)
+        val publicationClaimed = lockCurrent && publicationGate.tryClaim(publicationTicket)
+        val lockAccepted = publicationClaimed && isActive && (
+            if (result.isSuccess) {
+                previewLock.tryAcceptFinalFrame(expectedPhotoId, expectedGeneration)
+            } else {
+                previewLock.canStartRender(expectedPhotoId, expectedGeneration)
+            }
+            )
         editorProbe.publishPreviewDecision(
             previewProbeLabel,
-            publicationClaimed && isActive,
+            lockAccepted,
         )
-        if (!isActive || !publicationClaimed) {
+        if (!lockAccepted) {
             SimResult.reportOutcome(renderId, AppRenderOutcome.SUPERSEDED)
             result.getOrNull()?.let { (before, after, ownsBefore) ->
                 if (!after.isRecycled) after.recycle()
@@ -627,6 +657,9 @@ internal suspend fun CoroutineScope.runGpuPreviewFeed(
     state: ParamsState,
     sourceRenderAllowed: Boolean,
     gpuEnabled: Boolean,
+    previewLock: EditorPreviewLock,
+    expectedPhotoId: String?,
+    expectedGeneration: Long,
     loadSourceCachedForPreview: suspend (Int) -> DecodedSourceCache.Lease,
     engineState: State<SpektraEngine?>,
     gpuGainState: MutableFloatState,
@@ -637,7 +670,13 @@ internal suspend fun CoroutineScope.runGpuPreviewFeed(
     var gpuGain by gpuGainState
     var gpuLut by gpuLutState
     var gpuProxyLease by gpuProxyLeaseState
-    if (!gpuEnabled || !sourceRenderAllowed || GrainFilmLibrary.isOriginalLook(state) || RicohNegativePipeline.isNegativeLook(state)) {
+    if (
+        !gpuEnabled ||
+        !sourceRenderAllowed ||
+        !previewLock.canStartRender(expectedPhotoId, expectedGeneration) ||
+        GrainFilmLibrary.isOriginalLook(state) ||
+        RicohNegativePipeline.isNegativeLook(state)
+    ) {
         gpuLut = null
         gpuProxyLease?.close()
         gpuProxyLease = null
@@ -646,6 +685,7 @@ internal suspend fun CoroutineScope.runGpuPreviewFeed(
     }
     val e = engine ?: return
     delay(380)
+    if (!previewLock.canStartRender(expectedPhotoId, expectedGeneration)) return
     val gpuMaxEdge = state.previewMaxSize.coerceAtLeast(256)
     val gpuParams = state.toParams()
     var lutRenderId = 0L
@@ -692,7 +732,7 @@ internal suspend fun CoroutineScope.runGpuPreviewFeed(
             }
         }
     }
-    if (!isActive) {
+    if (!isActive || !previewLock.canStartRender(expectedPhotoId, expectedGeneration)) {
         SimResult.reportOutcome(lutRenderId, AppRenderOutcome.SUPERSEDED)
         bakeResult.getOrNull()?.first?.close()
         return

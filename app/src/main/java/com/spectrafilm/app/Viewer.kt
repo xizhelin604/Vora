@@ -21,6 +21,8 @@
 package com.spectrafilm.app
 
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import com.spectrafilm.engine.LinearImage
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -35,6 +37,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -248,6 +252,7 @@ fun GpuPreviewSurface(
     onZoomStart: () -> Unit = {},
     onZoomIn: () -> Unit = onZoomStart,
     onUnavailable: () -> Unit = {},
+    onFirstFrameRendered: () -> Unit = {},
     // Keyboard zoom. This surface is fit-only, so zoom-in hands off like a double-tap and
     // zoom-out / fit have nothing to do.
     zoomRequests: Flow<ViewerZoom>? = null,
@@ -292,7 +297,9 @@ fun GpuPreviewSurface(
         GpuLutPreview(
             proxy = proxy, lut = lut,
             exposureGain = exposureGain,
-            modifier = Modifier.fillMaxSize(), onUnavailable = onUnavailable,
+            modifier = Modifier.fillMaxSize(),
+            onUnavailable = onUnavailable,
+            onFirstFrameRendered = onFirstFrameRendered,
         )
     }
 }
@@ -373,6 +380,9 @@ fun ZoomableImage(
     onPeekingChange: ((Boolean) -> Unit)? = null,
     // Identity key of the active photo: changing it resets zoom to 1.0x and clears peek.
     resetKey: Any? = null,
+    // Invoked on the main thread after [bitmap] has completed its draw pass, so callers
+    // keeping a static underlay underneath can remove it without a 1-frame black gap.
+    onBitmapDrawn: ((Bitmap) -> Unit)? = null,
 ) {
     var scale by remember { mutableFloatStateOf(initialScale) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -418,6 +428,9 @@ fun ZoomableImage(
     val latestFitTopPx by rememberUpdatedState(fitTopPx)
     val latestFitBottomPx by rememberUpdatedState(fitBottomPx)
     val latestAspect by rememberUpdatedState(aspect)
+    val latestOnBitmapDrawn by rememberUpdatedState(onBitmapDrawn)
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var lastNotifiedDrawnBitmap by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(Unit) {
         snapshotFlow { zoomedIn }.collect { latestZoomedChange?.invoke(it) }
     }
@@ -479,7 +492,7 @@ fun ZoomableImage(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .clipToBounds()
             .onSizeChanged { viewSize = it }
@@ -798,8 +811,17 @@ fun ZoomableImage(
             },
         contentAlignment = Alignment.Center,
     ) {
-        val imageSizeModifier = if (hasFitInsets && viewSize.width > 0 && viewSize.height > 0) {
-            val rect = fitRect(viewSize, aspect, fitTopPx, fitBottomPx)
+        val effectiveViewSize = if (viewSize.width > 0 && viewSize.height > 0) {
+            viewSize
+        } else if (constraints.hasBoundedWidth && constraints.hasBoundedHeight &&
+            constraints.maxWidth > 0 && constraints.maxHeight > 0
+        ) {
+            IntSize(constraints.maxWidth, constraints.maxHeight)
+        } else {
+            IntSize.Zero
+        }
+        val imageSizeModifier = if (hasFitInsets && effectiveViewSize.width > 0 && effectiveViewSize.height > 0) {
+            val rect = fitRect(effectiveViewSize, aspect, fitTopPx, fitBottomPx)
             Modifier.requiredSize(
                 width = with(density) { rect[2].toDp() },
                 height = with(density) { rect[3].toDp() },
@@ -807,8 +829,8 @@ fun ZoomableImage(
         } else {
             Modifier.aspectRatio(aspect)
         }
-        val baseOffsetY = if (hasFitInsets && viewSize.height > 0) {
-            safeFitCenter(viewSize, fitTopPx, fitBottomPx).y - viewSize.height / 2f
+        val baseOffsetY = if (hasFitInsets && effectiveViewSize.height > 0) {
+            safeFitCenter(effectiveViewSize, fitTopPx, fitBottomPx).y - effectiveViewSize.height / 2f
         } else {
             0f
         }
@@ -821,6 +843,13 @@ fun ZoomableImage(
             },
             contentScale = ContentScale.Fit,
             modifier = imageSizeModifier
+                .drawWithContent {
+                    drawContent()
+                    if (latestOnBitmapDrawn != null && lastNotifiedDrawnBitmap !== bitmap) {
+                        lastNotifiedDrawnBitmap = bitmap
+                        mainHandler.post { latestOnBitmapDrawn?.invoke(bitmap) }
+                    }
+                }
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
@@ -851,7 +880,7 @@ fun ZoomableImage(
             ov != null && !overlayStale && zoomedIn && overlayCoversView &&
             viewSize.width > 0 && !peekShown
         ) {
-            val roiImage = rememberLeasedImage(ov.bitmap) ?: return@Box
+            val roiImage = rememberLeasedImage(ov.bitmap) ?: return@BoxWithConstraints
             Canvas(Modifier.fillMaxSize()) {
                 val p0 = imageNormToView(
                     ov.cxN - ov.wN / 2f, ov.cyN - ov.hN / 2f, viewSize, scale, offset, aspect, fitTopPx, fitBottomPx,

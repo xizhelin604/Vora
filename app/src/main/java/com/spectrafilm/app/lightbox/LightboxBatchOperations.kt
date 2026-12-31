@@ -268,7 +268,11 @@ internal object LightboxBatchSidecarEditor {
         target.paperGrade = source.paperGrade
         target.lastColourPrint = null
         target.grainPresetId = source.grainPresetId
-        target.baselineVersion = source.baselineVersion
+        val baseVersion = com.spectrafilm.app.CameraBaseRender.VERSION
+        if (target.baselineVersion != baseVersion) {
+            target.baselineVersion = if (source.baselineVersion == baseVersion) GrainDefaultLook.BASELINE_VERSION
+                else source.baselineVersion
+        }
         target.presetVersion = source.presetVersion
 
         // 2. Creative look & colour-grade controls
@@ -280,7 +284,9 @@ internal object LightboxBatchSidecarEditor {
         target.vignette = source.vignette
 
         // 3. Camera/enlarger/preflash/scanner/output creative fields
-        target.autoExposure = source.autoExposure
+        if (source.baselineVersion != baseVersion && target.baselineVersion != baseVersion) {
+            target.autoExposure = source.autoExposure
+        }
         target.autoExposureMethod = source.autoExposureMethod
         target.filmFormatMm = source.filmFormatMm
         target.cameraLensBlurUm = source.cameraLensBlurUm
@@ -942,6 +948,8 @@ internal object LightboxBatchExportController {
             digitalZoomRatio = com.spectrafilm.app.RawDigitalZoomCrop.sanitizeZoomRatio(state.digitalZoomRatio),
             rawSensorFullWidth = state.rawSensorFullWidth,
             rawSensorFullHeight = state.rawSensorFullHeight,
+            cameraBase = state.baselineVersion == com.spectrafilm.app.CameraBaseRender.VERSION,
+            capture = state.sourceCameraMetadata.cameraBase,
         )
 
         val savedMeta = state.sourceCameraMetadata.takeUnless { it.isEmpty }

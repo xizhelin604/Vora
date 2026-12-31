@@ -37,7 +37,7 @@ internal enum class NegativeRenderRoute {
     STANDARD_FILM,
     /** RAW (DNG) under Negative: neutral Portra 400 + Endura develop -> Digital Grade Stage -> Vignette -> Grain. */
     NEGATIVE_RAW_NEUTRAL_THEN_DIGITAL,
-    /** JPG/ISP photo under Negative: strictly skip neutral develop -> Digital Grade Stage -> Vignette -> Grain. */
+    /** JPG/ISP or v2 camera-base RAW under Negative: strictly skip neutral develop -> Digital Grade Stage -> Vignette -> Grain. */
     NEGATIVE_JPG_DIGITAL_ONLY,
 }
 
@@ -57,7 +57,7 @@ internal object RicohNegativePipeline {
     /** Determine the exact execution route for [state] given whether the source is RAW. */
     fun routeFor(state: ParamsState, isRaw: Boolean): NegativeRenderRoute = when {
         !isNegativeLook(state) -> NegativeRenderRoute.STANDARD_FILM
-        isRaw -> NegativeRenderRoute.NEGATIVE_RAW_NEUTRAL_THEN_DIGITAL
+        isRaw && state.baselineVersion != CameraBaseRender.VERSION -> NegativeRenderRoute.NEGATIVE_RAW_NEUTRAL_THEN_DIGITAL
         else -> NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY
     }
 

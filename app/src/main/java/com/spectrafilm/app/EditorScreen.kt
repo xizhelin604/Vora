@@ -265,6 +265,31 @@ internal fun EditorScreen(
     val rotationState = session.rotation
     var rotation by rotationState
 
+    // Observe the Lightbox roll early so the preview presentation lock knows whether this photo
+    // already has a saved developed render cache on disk (and the "重冲" button reflects status live).
+    val filmRollRecords by CaptureFilmRoll.records.collectAsStateWithLifecycle()
+    val hasSavedFinishedCache = remember(sourceUri, filmRollRecords) {
+        val uriStr = sourceUri?.toString() ?: return@remember false
+        val rec = filmRollRecords.firstOrNull { it.sourceUri == uriStr }
+            ?: CaptureFilmRoll.findBySourceUri(ctx, uriStr)
+        rec != null && (
+            rec.renderedFilePath?.let { java.io.File(it).isFile } == true ||
+                rec.thumbFilePath?.let { java.io.File(it).isFile } == true
+            )
+    }
+    remember(sourceUri, sourceKind, sourceRenderAllowed, hasSavedFinishedCache) {
+        if (sourceRenderAllowed) {
+            screen.previewLock.bindSource(
+                photoId = sourceUri?.toString(),
+                requiresSidecar = sourceUri != null && sourceKind != SourceKind.DEMO,
+                hasSavedFinishedCache = hasSavedFinishedCache,
+            )
+        } else {
+            screen.previewLock.current
+        }
+    }
+    val activePreviewLock by screen.previewLockState
+
     // Hook updated once flush/adoption helpers are constructed below so switching frames via
     // HorizontalPager or FolderStrip always saves the current photo's edits before loading the next.
     val switchBrowseFrameAction = remember { mutableStateOf<(BrowseFrame) -> Unit>({}) }
@@ -285,6 +310,8 @@ internal fun EditorScreen(
         previewBusyState = previewBusyState,
         interacting = interacting,
         previewTick = previewTick,
+        previewLock = screen.previewLock,
+        previewLockState = activePreviewLock,
         incomingImageIntent = incomingImageIntent,
         onSelectFrame = { frame -> switchBrowseFrameAction.value(frame) },
     )
@@ -716,13 +743,15 @@ internal fun EditorScreen(
     fun applyPreviousEdit(edit: PreviousEdit) = previousEditActions.apply(edit)
     suspend fun offerPreviousEdit() = previousEditActions.offer()
     val recipeEditEpoch = remember { RecipeEditEpoch() }
-    LaunchedEffect(recipeKey, recipeReady) {
+    LaunchedEffect(recipeKey, recipeReady, activePreviewLock.generation) {
         runRecipeRestore(
             ctx = ctx,
             screen = screen,
             session = session,
             settings = settings,
             recipeKey = recipeKey,
+            expectedPhotoId = activePreviewLock.photoId,
+            expectedGeneration = activePreviewLock.generation,
             recipeRepo = recipeRepo,
             restoredRecipeKey = restoredRecipeKey,
             lastRestoredKeyState = lastRestoredKeyState,
@@ -1348,8 +1377,6 @@ internal fun EditorScreen(
             CaptureFilmRoll.ensureLoaded(ctx.applicationContext)
         }
     }
-    // Observe the Lightbox roll so the "重冲" button reflects full-res re-develop progress live.
-    val filmRollRecords by CaptureFilmRoll.records.collectAsStateWithLifecycle()
     val currentRollRecord = remember(filmRollRecords, sourceUri) {
         val uriStr = sourceUri?.toString() ?: return@remember null
         filmRollRecords.firstOrNull { it.sourceUri == uriStr }

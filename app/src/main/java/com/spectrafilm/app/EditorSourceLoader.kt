@@ -71,6 +71,8 @@ internal class EditorSourceLoader(
             digitalZoomRatio = RawDigitalZoomCrop.sanitizeZoomRatio(state.digitalZoomRatio),
             rawSensorFullWidth = state.rawSensorFullWidth,
             rawSensorFullHeight = state.rawSensorFullHeight,
+            cameraBase = state.baselineVersion == CameraBaseRender.VERSION,
+            capture = state.sourceCameraMetadata.cameraBase,
         )
     }
 
@@ -100,6 +102,8 @@ internal class EditorSourceLoader(
                 filmBalance = filmBalance,
                 rotationDegrees = decode.rotation.degrees,
                 maxEdge = maxEdge,
+                cameraBase = decode.cameraBase,
+                capture = decode.capture,
                 hotPixels = decode.rawHotPixels,
                 chromaNoise = decode.rawChromaNoise,
                 straightenDegrees = decode.straightenDegrees,

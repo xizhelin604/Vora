@@ -226,6 +226,8 @@ internal class DecodedSourceCache(
         val chromaNoise: Float = 0f,
         val straightenDegrees: Float = 0f,
         val digitalZoomRatio: Float = 1.0f,
+        val cameraBase: Boolean = false,
+        val capture: CameraBaseMetadata? = null,
     )
 
     /** Publication authority for one immutable logical decode request. */

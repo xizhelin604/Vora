@@ -104,10 +104,17 @@ fun GpuLutPreview(
     // viewer (and does not flash black/light when Compare, clipping or zoom hand over).
     background: Color = MaterialTheme.colorScheme.surface,
     onUnavailable: () -> Unit = {},
+    onFirstFrameRendered: () -> Unit = {},
 ) {
     val cb = rememberUpdatedState(onUnavailable)
+    val firstFrameCb = rememberUpdatedState(onFirstFrameRendered)
     val backgroundArgb = background.toArgb()
-    val renderer = remember { LutRenderer { cb.value() } }
+    val renderer = remember {
+        LutRenderer(
+            onUnavailable = { cb.value() },
+            onFirstFrameRendered = { firstFrameCb.value() },
+        )
+    }
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -219,7 +226,10 @@ internal class PendingGpuSubmission {
  * colour up in the 3D LUT (trilinear), writes display RGB. Texture uploads are
  * deferred to the GL thread via [submit] + one pending submission.
  */
-private class LutRenderer(private val onUnavailable: () -> Unit) : GLSurfaceView.Renderer {
+private class LutRenderer(
+    private val onUnavailable: () -> Unit,
+    private val onFirstFrameRendered: () -> Unit,
+) : GLSurfaceView.Renderer {
     private val proxySnapshots = ProxySnapshotCache()
     private val pendingSubmission = PendingGpuSubmission()
 
@@ -240,6 +250,7 @@ private class LutRenderer(private val onUnavailable: () -> Unit) : GLSurfaceView
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var reportedFail = false
+    private var reportedFirstFrame = false
 
     private var program = 0
     private var proxyTex = 0
@@ -281,6 +292,7 @@ private class LutRenderer(private val onUnavailable: () -> Unit) : GLSurfaceView
         // pending slot from the last submission so onDrawFrame re-uploads.
         haveProxy = false
         haveLut = false
+        reportedFirstFrame = false
         uploadedProxy = null
         uploadedLut = null
         pendingSubmission.restoreIfEmpty(lastSubmission)
@@ -346,6 +358,10 @@ private class LutRenderer(private val onUnavailable: () -> Unit) : GLSurfaceView
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uExposureGain"), gain)
         // Full-screen quad (triangle strip) from gl_VertexID — no VBO needed.
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        if (!reportedFirstFrame) {
+            reportedFirstFrame = true
+            mainHandler.post(onFirstFrameRendered)
+        }
     }
 
     private fun uploadProxy(snapshot: ProxySnapshot) {

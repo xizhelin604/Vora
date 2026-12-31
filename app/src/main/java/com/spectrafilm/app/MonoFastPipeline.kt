@@ -417,7 +417,7 @@ internal object MonoFastPipeline {
         skipSpatialGrain: Boolean = false,
         onTiming: ((MonoFastTimingBreakdown) -> Unit)? = null,
     ): Bitmap {
-        val domain = if (isRaw) MonoInputDomain.RAW_HDR else MonoInputDomain.JPG_SDR
+        val domain = if (isRaw && state.baselineVersion != CameraBaseRender.VERSION) MonoInputDomain.RAW_HDR else MonoInputDomain.JPG_SDR
         val tLut0 = System.nanoTime()
         val (lumaLut, cacheHit) = getOrBakeEngineLumaLut(engine, state, effectiveParams, domain)
         val lutMs = (System.nanoTime() - tLut0) / 1_000_000L

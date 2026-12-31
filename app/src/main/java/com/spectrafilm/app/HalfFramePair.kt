@@ -323,6 +323,8 @@ private suspend fun renderFrame(
         descriptor.applyTo(state.toParams())
     }
     val cctf = descriptor.engineCctfEncoding ?: false
+    val directNegative = RicohNegativePipeline.routeFor(state, source.kind) == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY
+    val wb = RicohNegativePipeline.preEngineCreativeWb(state, source.kind == SourceKind.RAW)
     val request = SourceDecodeRequest(
         context = app,
         uri = source.uri,
@@ -332,9 +334,9 @@ private suspend fun renderFrame(
         rawTemperature = state.rawTemperature,
         rawTint = state.rawTint,
         rotation = SourceRotation.fromDegrees(source.rotationDegrees),
-        creativeTemp = state.creativeWbTemp,
-        creativeTint = state.creativeWbTint,
-        balanceToFilmStock = state.balanceToFilmStock,
+        creativeTemp = wb.first,
+        creativeTint = wb.second,
+        balanceToFilmStock = !directNegative && state.balanceToFilmStock,
         filmProfile = state.filmProfile,
         rawHotPixels = state.rawHotPixels,
         rawChromaNoise = state.rawChromaNoise,
@@ -342,12 +344,21 @@ private suspend fun renderFrame(
         digitalZoomRatio = RawDigitalZoomCrop.sanitizeZoomRatio(state.digitalZoomRatio),
         rawSensorFullWidth = state.rawSensorFullWidth,
         rawSensorFullHeight = state.rawSensorFullHeight,
+        cameraBase = state.baselineVersion == CameraBaseRender.VERSION,
+        capture = state.sourceCameraMetadata.cameraBase,
     )
     val image = decodeSourceRequest(request, EXPORT_MAX_EDGE_PX, io).image
     var adjustments = state.localAdjustments
     val res = try {
         // Skin masks bind to skin found on this frame's own decode, before the render closes it.
         adjustments = adjustments.withSkinFoundOn(app, image, params.io)
+        if (directNegative) return RicohNegativePipeline.renderJpgDirectToBitmap(
+            image, params, RicohNegativePipeline.buildGradeConfig(state), adjustments,
+        )
+        if (GrainFilmLibrary.isOriginalLook(state)) return renderOriginalLinearBitmap(
+            image, params, state.exposureCompensationEv, state.saturation, state.vibrance,
+            state.gamutCompress, adjustments, state.skinTone,
+        )
         runCancellableNative(
             onLateResult = { late ->
                 late.reportOutcome(AppRenderOutcome.CANCELLED)

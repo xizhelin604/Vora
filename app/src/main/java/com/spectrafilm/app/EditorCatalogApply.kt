@@ -81,6 +81,12 @@ internal fun applyEditorCatalog(
     }
     defaultsJson = freshDefaults
     recipeReady = true
+    if (restore.restored || sourceUri == null || sourceKind == SourceKind.DEMO) {
+        screen.previewLock.markSidecarReady(
+            photoId = sourceUri?.toString(),
+            generation = screen.previewLock.current.generation,
+        )
+    }
     previewTick++
 }
 

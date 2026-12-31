@@ -1191,6 +1191,7 @@ internal fun CameraScreen(
                     wbTemp = previewWbTemp,
                     wbTint = previewWbTint,
                     exposureEv = previewCompensationEv,
+                    vignette = appliedLook.baseVignette,
                     lutGeneration = effectiveLutGen,
                     liveUniforms = effectiveLiveUniforms,
                     liveUniformGeneration = effectiveUniformGen,

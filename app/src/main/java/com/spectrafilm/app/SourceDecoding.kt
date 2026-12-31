@@ -51,6 +51,8 @@ internal data class SourceDecodeRequest(
     /** Expected full uncropped sensor/RAW frame dimensions at capture (0 if unknown / non-RAW). */
     val rawSensorFullWidth: Int = 0,
     val rawSensorFullHeight: Int = 0,
+    val cameraBase: Boolean = false,
+    val capture: CameraBaseMetadata? = null,
 )
 
 internal data class SourceDecodeResult(
@@ -58,6 +60,13 @@ internal data class SourceDecodeResult(
     val usedPlatformFallback: Boolean,
     /** The RAW OOM ladder returned a smaller decode than requested (#288: never persist it). */
     val memoryDegraded: Boolean = false,
+    /** True when the DNG/RAW header carries a valid camera AsShotNeutral tag (0xC628). */
+    val hasValidAsShotNeutral: Boolean = false,
+    /** Positive DNG BaselineExposure EV already baked into the linear ProPhoto pixels. */
+    val appliedBaselineExposureEv: Float = 0f,
+    /** Wall-clock milliseconds spent applying OpcodeList2 GainMap + BaselineExposure. */
+    val gainMapElapsedMs: Long = 0L,
+    val cameraBaseApplied: Boolean = false,
 )
 
 /**
@@ -105,6 +114,7 @@ internal fun decodeIdentityOf(request: SourceDecodeRequest): String = with(reque
         "rawTemp=$rawTemperature;rawTint=$rawTint;" +
         "temp=$creativeTemp;tint=$creativeTint;" +
         "balance=$balanceToFilmStock;film=$filmProfile" +
+        (if (cameraBase) ";base=2;capture=${capture?.hashCode()}" else "") +
         // Appended only when on, so every identity minted before #259 is unchanged.
         (if (rawHotPixels) ";hot=1" else "") +
         (if (rawChromaNoise > 0f) ";cnr=${rawChromaNoise.toRawBits()}" else "") +
@@ -197,6 +207,7 @@ internal suspend fun decodeSourceRequest(
     }
     var applyExifBaseline = request.kind != SourceKind.RAW
     var usedPlatformFallback = false
+    var rawBaselineExposureEv: Float? = null
     val rawMemoryDegraded = java.util.concurrent.atomic.AtomicBoolean(false)
     val sanitizedDigitalZoom = RawDigitalZoomCrop.sanitizeZoomRatio(request.digitalZoomRatio)
     val rawHeaderDims = if (request.kind == SourceKind.RAW && RawDigitalZoomCrop.isActive(sanitizedDigitalZoom) && uri != null) {
@@ -220,9 +231,9 @@ internal suspend fun decodeSourceRequest(
     val image = when (request.kind) {
         SourceKind.RAW -> try {
             val export = isExportDecodeEdge(maxEdge)
-            suspend fun decodeRaw(admittedBytes: Long): LinearImage =
-                runCancellableRawDecode(onLateResult = { late -> late.close() }) { cancellation ->
-                    decodeRawToLinear(
+            suspend fun decodeRaw(admittedBytes: Long): RawDecodedLinear =
+                runCancellableRawDecode(onLateResult = { late -> late.image.close() }) { cancellation ->
+                    decodeRawToLinearWithMetadata(
                         request.context,
                         requireNotNull(uri),
                         request.rawWhiteBalance,
@@ -238,12 +249,12 @@ internal suspend fun decodeSourceRequest(
                         allowReducedFallback = !export,
                     )
                 }
-            if (!export) {
+            val rawOut = if (!export) {
                 decodeRaw(0L)
             } else {
                 // A full-size export decode is admitted against free memory and the process
                 // budget; a refusal releases the editor's idle GPU caches and retries once.
-                suspend fun admitted(): LinearImage =
+                suspend fun admitted(): RawDecodedLinear =
                     admitRawExportDecode(request.context).use { decodeRaw(it.bytes) }
                 try {
                     admitted()
@@ -255,6 +266,8 @@ internal suspend fun decodeSourceRequest(
                     admitted()
                 }
             }
+            rawBaselineExposureEv = rawOut.baselineExposureEv
+            rawOut.image
         } catch (failure: RawDecodeException) {
             if (failure.status == DecodeStatus.CANCELLED) {
                 throw CancellationException("RAW decode cancelled").also {
@@ -285,7 +298,36 @@ internal suspend fun decodeSourceRequest(
         SourceKind.DEMO -> syntheticLinearImage(256)
     }
     var ownedImage: LinearImage? = image
+    var hasValidAsShotNeutral = false
+    var appliedBaselineExposureEv = 0f
+    var gainMapElapsedMs = 0L
+    var cameraBaseApplied = false
     try {
+        if (request.kind == SourceKind.RAW && request.cameraBase && !usedPlatformFallback && uri != null) {
+            val dngMeta = DngGainMapApplier.parseMetadata(request.context, uri)
+            hasValidAsShotNeutral = dngMeta?.hasValidAsShotNeutral == true
+            val dngStats = DngGainMapApplier.applyInPlace(
+                image = image,
+                metadata = dngMeta,
+                baselineExposureEv = rawBaselineExposureEv,
+                correctAsShot = dngMeta?.isDng == true && request.rawWhiteBalance == WhiteBalance.AS_SHOT,
+                isCancelled = isCancelled,
+            )
+            if (dngMeta?.isDng == true) {
+                val base = CameraBaseRender.apply(image, request.capture, isCancelled)
+                cameraBaseApplied = true
+                Diag.i("CameraBase $base cct=${dngMeta.transform?.cct} asShot=$hasValidAsShotNeutral")
+            }
+            appliedBaselineExposureEv = dngStats.appliedBaselineExposureEv
+            gainMapElapsedMs = dngStats.elapsedMs
+            if (dngStats.appliedGainMap || dngStats.appliedBaselineExposureEv > 0f) {
+                Diag.i(
+                    "dngLinearFix gainMap=${dngStats.appliedGainMap} matrix=${dngStats.usedChromaticMatrix} " +
+                        "baselineEv=${dngStats.appliedBaselineExposureEv} ms=${dngStats.elapsedMs} " +
+                        "${image.width}x${image.height}",
+                )
+            }
+        }
         val shouldApplyRawZoom = rawZoomCropCandidate && (
             rawHeaderDims != null || !isExportDecodeEdge(maxEdge) || RawDigitalZoomCrop.shouldApplyZoomCrop(
                 isRaw = true,
@@ -366,7 +408,15 @@ internal suspend fun decodeSourceRequest(
             )
             throw ExportSourceDegradedException(usedPlatformFallback, rotated.width, rotated.height)
         }
-        val decoded = SourceDecodeResult(rotated, usedPlatformFallback, rawMemoryDegraded.get())
+        val decoded = SourceDecodeResult(
+            image = rotated,
+            usedPlatformFallback = usedPlatformFallback,
+            memoryDegraded = rawMemoryDegraded.get(),
+            hasValidAsShotNeutral = hasValidAsShotNeutral,
+            appliedBaselineExposureEv = appliedBaselineExposureEv,
+            gainMapElapsedMs = gainMapElapsedMs,
+            cameraBaseApplied = cameraBaseApplied,
+        )
         ownedImage = null
         decoded
     } catch (failure: Throwable) {
@@ -403,7 +453,11 @@ internal suspend fun decodeSourceRequestDiskCached(
                 "proxy disk cache hit ${hit.image.width}x${hit.image.height} " +
                     "ms=${(System.nanoTime() - startNs) / 1_000_000L}",
             )
-            SourceDecodeResult(hit.image, hit.usedPlatformFallback)
+            SourceDecodeResult(
+                image = hit.image,
+                usedPlatformFallback = hit.usedPlatformFallback,
+                cameraBaseApplied = request.cameraBase && !hit.usedPlatformFallback,
+            )
         } else {
             val decoded = decodeSourceRequest(request, maxEdge, io)
             // Blocking and non-throwing: no cancellation point between the decode and return.

@@ -109,10 +109,15 @@ internal class FolderStripLooks(
     fun cached(uri: String, lookKey: Int): Bitmap? = cache.get(key(uri, lookKey))
 
     /** The frame's look for [lookKey], rendered now if not cached. Null on failure. */
-    suspend fun render(uri: String, thumbnail: Bitmap, lookKey: Int): Bitmap? = lock.withLock {
+    suspend fun render(
+        uri: String,
+        thumbnail: Bitmap,
+        lookKey: Int,
+        rawSource: Boolean = false,
+    ): Bitmap? = lock.withLock {
         cached(uri, lookKey)?.let { return@withLock it }
         val look = PlaceholderLook.render(
-            context, engine, thumbnail, state, default, maxEdge = FOLDER_STRIP_LOOK_EDGE,
+            context, engine, thumbnail, state, default, maxEdge = FOLDER_STRIP_LOOK_EDGE, rawSource = rawSource,
         ) ?: return@withLock null
         // Kept even when the frame that asked has gone: it is the right look for this key,
         // and the next request for it is then free.
@@ -227,7 +232,7 @@ private fun FolderStripFrame(
         looks?.cached(frame.uri, lookKey)?.let { value = it; return@produceState }
         val t = thumb ?: return@produceState
         if (paused || looks == null) return@produceState
-        looks.render(frame.uri, t, lookKey)?.let { value = it }
+        looks.render(frame.uri, t, lookKey, rawSource = frame.raw)?.let { value = it }
     }
     val shown = (look ?: thumb)?.takeIf { !it.isRecycled }
     val shape = RoundedCornerShape(if (selected) 16.dp else 12.dp)
