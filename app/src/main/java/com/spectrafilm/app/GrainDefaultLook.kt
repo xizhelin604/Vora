@@ -241,7 +241,7 @@ internal object GrainLutCache {
         mutex.withLock {
             synchronized(memoryLock) { memoryCache[key] }?.let { return@withLock it }
             val app = context.applicationContext
-            val file = File(File(app.filesDir, "luts"), "${key}_${LUT_SIZE}.cube")
+            val file = File(File(app.filesDir, "luts"), "${key}_${LUT_SIZE}_vf2.cube")
 
             // 1. Try disk cache first (<10 ms).
             if (file.isFile) {
@@ -286,6 +286,7 @@ internal object GrainLutCache {
                         shaper = SpektraEngine.SHAPER_SRGB,
                     )
                     val parsedLut = CubeLut.parse(result.text) ?: error("failed to parse baked LUT")
+                    foldHighlightShoulder(parsedLut, selection.baseHighlights)
                     bakeSkinToneIntoLut(parsedLut, state.skinTone)
                     parsedLut
                 }
@@ -302,6 +303,18 @@ internal object GrainLutCache {
             baked
         }
     }
+    }
+
+    // Film/paper only. Negative already includes its shoulder in the digital grade.
+    internal fun foldHighlightShoulder(lut: CubeLut, highlights: Float) {
+        if (highlights >= 0f) return
+        val rgb = lut.rgb
+        for (i in rgb.indices step 3) {
+            val y = 0.2126f * rgb[i] + 0.7152f * rgb[i + 1] + 0.0722f * rgb[i + 2]
+            if (y <= 0.55f) continue
+            val gain = MonoPointwiseGrade.applyMonochromeHighlightShoulder(y, highlights) / y
+            for (j in i..i + 2) rgb[j] *= gain
+        }
     }
 
     private fun bakeSkinToneIntoLut(lut: CubeLut, skinTone: Float) {

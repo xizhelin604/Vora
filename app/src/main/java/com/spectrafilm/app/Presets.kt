@@ -662,7 +662,13 @@ object Presets {
         preservePhotoHardwareFields: Boolean = false,
     ) {
         val bv = o.i("baselineVersion", 0)
-        s.baselineVersion = bv
+        // The base render belongs to the negative, never to a pasted creative look.
+        s.baselineVersion = when {
+            !preservePhotoHardwareFields -> bv
+            s.baselineVersion == CameraBaseRender.VERSION -> s.baselineVersion
+            bv == CameraBaseRender.VERSION -> GrainDefaultLook.BASELINE_VERSION
+            else -> bv
+        }
         s.presetVersion = if (bv > 0) o.i("presetVersion", 0) else 0
         s.grainPresetId = if (bv > 0) o.optString("lumiPresetId", "") else ""
         s.customPresetId = o.optString("customPresetId", "")
@@ -752,7 +758,10 @@ object Presets {
 
         o.optJSONObject("camera")?.let { c ->
             s.exposureCompensationEv = c.f("exposureCompensationEv", s.exposureCompensationEv)
-            s.autoExposure = c.optBoolean("autoExposure", s.autoExposure)
+            if (s.baselineVersion == CameraBaseRender.VERSION) s.autoExposure = false
+            else if (!preservePhotoHardwareFields || bv != CameraBaseRender.VERSION) {
+                s.autoExposure = c.optBoolean("autoExposure", s.autoExposure)
+            }
             s.autoExposureMethod = c.optString("autoExposureMethod", s.autoExposureMethod)
             s.filmFormatMm = c.f("filmFormatMm", s.filmFormatMm)
             s.cameraLensBlurUm = c.f("lensBlurUm", s.cameraLensBlurUm)

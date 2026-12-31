@@ -84,7 +84,8 @@ internal data class CacheClearResult(
 internal object StorageManager {
     const val RENDERS_DIR = "captured_renders"
     const val THUMBS_DIR = "captured_thumbs"
-    const val PROXY_CACHE_DIR = "proxy-cache-v1"
+    /** Linear float32 decode proxy cache (`cacheDir/proxy-cache-v2`). */
+    const val PROXY_CACHE_DIR = "proxy-cache-v${ProxyDiskCache.FORMAT_VERSION}"
     const val EXPORT_CACHE_DIR = "export-cache"
     const val PRERENDER_DIR = "prerender"
 

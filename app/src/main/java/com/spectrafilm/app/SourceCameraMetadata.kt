@@ -31,9 +31,10 @@ data class SourceCameraMetadata(
     val dateTimeOriginal: String? = null,
     val orientation: Int? = null,
     val digitalZoomRatio: Float? = null,
+    val cameraBase: CameraBaseMetadata? = null,
 ) {
     val isEmpty: Boolean
-        get() = make.isNullOrBlank() &&
+        get() = cameraBase == null && make.isNullOrBlank() &&
             model.isNullOrBlank() &&
             lensMake.isNullOrBlank() &&
             lensModel.isNullOrBlank() &&
@@ -46,6 +47,7 @@ data class SourceCameraMetadata(
             (orientation == null || orientation <= 0)
 
     fun toJson(): JSONObject = JSONObject().apply {
+        cameraBase?.let { put("cameraBase", it.json()) }
         make?.trim()?.takeIf { it.isNotEmpty() }?.let { put("make", it) }
         model?.trim()?.takeIf { it.isNotEmpty() }?.let { put("model", it) }
         lensMake?.trim()?.takeIf { it.isNotEmpty() }?.let { put("lensMake", it) }
@@ -101,6 +103,7 @@ data class SourceCameraMetadata(
     fun mergeWithFallback(fallback: SourceCameraMetadata?): SourceCameraMetadata {
         if (fallback == null || fallback.isEmpty) return this
         return SourceCameraMetadata(
+            cameraBase = cameraBase ?: fallback.cameraBase,
             make = make?.takeIf { it.isNotBlank() } ?: fallback.make,
             model = model?.takeIf { it.isNotBlank() } ?: fallback.model,
             lensMake = lensMake?.takeIf { it.isNotBlank() } ?: fallback.lensMake,
@@ -122,6 +125,7 @@ data class SourceCameraMetadata(
         fun fromJson(obj: JSONObject?): SourceCameraMetadata {
             if (obj == null) return EMPTY
             return SourceCameraMetadata(
+                cameraBase = obj.optJSONObject("cameraBase")?.let(CameraBaseMetadata::read),
                 make = obj.optString("make").trim().takeIf { it.isNotEmpty() },
                 model = obj.optString("model").trim().takeIf { it.isNotEmpty() },
                 lensMake = obj.optString("lensMake").trim().takeIf { it.isNotEmpty() },

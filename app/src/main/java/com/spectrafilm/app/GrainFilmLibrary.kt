@@ -623,7 +623,7 @@ internal object GrainFilmLibrary {
     }
 
     private fun applyOriginalFields(state: ParamsState) {
-        state.baselineVersion = GrainDefaultLook.BASELINE_VERSION
+        state.baselineVersion = maxOf(state.baselineVersion, GrainDefaultLook.BASELINE_VERSION)
         state.presetVersion = 0
         state.grainPresetId = PRESET_ID_ORIGINAL
         state.customPresetId = ""
@@ -739,7 +739,7 @@ internal object GrainFilmLibrary {
         val calibWbTemp = if (preserveAutoNorm && !isBw) state.lensCalibWbTemp else 0f
         val calibWbTint = if (preserveAutoNorm && !isBw) state.lensCalibWbTint else 0f
 
-        state.baselineVersion = GrainDefaultLook.BASELINE_VERSION
+        state.baselineVersion = maxOf(state.baselineVersion, GrainDefaultLook.BASELINE_VERSION)
         state.presetVersion = selection.presetVersion
         state.grainPresetId = selection.presetId
         state.customPresetId = selection.customPresetId.orEmpty()
@@ -850,7 +850,7 @@ internal object GrainFilmLibrary {
         state.presetVersion = 0
         state.vignette = 0f
         if (wasOriginal || wasNegative) {
-            state.autoExposure = true
+            state.autoExposure = state.baselineVersion != CameraBaseRender.VERSION
             state.halationActive = true
             state.halHalationAmount = 0.70f
         }
@@ -886,7 +886,7 @@ internal object GrainFilmLibrary {
         state.vignette = 0f
         if (state.scanFilm) state.scanFilm = false
         if (wasOriginal || wasNegative) {
-            state.autoExposure = true
+            state.autoExposure = state.baselineVersion != CameraBaseRender.VERSION
             state.halationActive = true
             state.halHalationAmount = 0.70f
             if (!SilverPrint.isSilverFilm(state.filmProfile)) {

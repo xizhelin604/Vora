@@ -36,7 +36,7 @@ import java.security.MessageDigest
  * a miss: a corrupt, truncated or foreign file is deleted and the source decoded normally.
  */
 internal object ProxyDiskCache {
-    internal const val FORMAT_VERSION = 1
+    internal const val FORMAT_VERSION = 2
     private const val DIR_NAME = "proxy-cache-v$FORMAT_VERSION"
     internal const val MAX_TOTAL_BYTES = 128L * 1024 * 1024
     private const val IDENTITY_SAMPLE_BYTES = 64 * 1024
@@ -218,6 +218,7 @@ internal object ProxyDiskCache {
             if (request.chromaNoise > 0f) {
                 append("cnr=").append(request.chromaNoise.toRawBits()).append('\n')
             }
+            if (request.cameraBase) append("base=2;capture=").append(request.capture?.hashCode()).append('\n')
             // Straighten likewise only when non-zero.
             if (request.straightenDegrees != 0f) {
                 append("str=").append(request.straightenDegrees.toRawBits()).append('\n')

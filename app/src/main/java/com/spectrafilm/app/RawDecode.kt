@@ -37,6 +37,11 @@ import kotlin.math.max
  *
  * [wb]/[temperatureK]/[tint] mirror the GUI "Import Raw" white-balance controls.
  */
+internal data class RawDecodedLinear(
+    val image: LinearImage,
+    val baselineExposureEv: Float? = null,
+)
+
 fun decodeRawToLinear(
     ctx: Context,
     uri: Uri,
@@ -50,7 +55,25 @@ fun decodeRawToLinear(
     chromaNoise: Float = 0f,
     admittedBytes: Long = 0L,
     allowReducedFallback: Boolean = true,
-): LinearImage {
+): LinearImage = decodeRawToLinearWithMetadata(
+    ctx, uri, wb, temperatureK, tint, maxEdge, cancellation, memoryDegraded,
+    hotPixels, chromaNoise, admittedBytes, allowReducedFallback,
+).image
+
+internal fun decodeRawToLinearWithMetadata(
+    ctx: Context,
+    uri: Uri,
+    wb: WhiteBalance,
+    temperatureK: Double,
+    tint: Double,
+    maxEdge: Int = MAX_EDGE_PX,
+    cancellation: RawDecodeCancellation? = null,
+    memoryDegraded: AtomicBoolean? = null,
+    hotPixels: Boolean = false,
+    chromaNoise: Float = 0f,
+    admittedBytes: Long = 0L,
+    allowReducedFallback: Boolean = true,
+): RawDecodedLinear {
     return decodeRawWithMemoryFallback(maxEdge, memoryDegraded, allowReducedFallback) { edge, halfSize ->
         decodeRawAtEdge(
             ctx, uri, wb, temperatureK, tint, edge, halfSize, cancellation,
@@ -174,7 +197,7 @@ private fun decodeRawAtEdge(
     hotPixels: Boolean,
     chromaNoise: Float,
     admittedBytes: Long,
-): LinearImage {
+): RawDecodedLinear {
     val settings = RawDecoder.Settings(
         whiteBalance = wb, temperatureK = temperatureK, tint = tint, halfSize = halfSize,
         // Hard cap the NATIVE decode to the target edge: some DNGs ignore LibRaw half_size
@@ -209,7 +232,11 @@ private fun decodeRawAtEdge(
         val direct = readUriToDirectBuffer(ctx, uri, cancellation) ?: throw e
         RawDecoder.decodeToLinear(direct, settings, cancellation)
     }
-    return rawResultToLinearImage(result, maxEdge)
+    val baselineExposureEv = result.precisionDescriptor.baselineExposure
+    return RawDecodedLinear(
+        image = rawResultToLinearImage(result, maxEdge),
+        baselineExposureEv = baselineExposureEv,
+    )
 
     // The result is now backed by a NATIVE, off-heap buffer (malloc +
     // NewDirectByteBuffer; see

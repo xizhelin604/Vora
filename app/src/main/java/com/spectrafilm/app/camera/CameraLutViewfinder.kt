@@ -168,6 +168,7 @@ internal fun CameraLutViewfinder(
     wbTemp: Float = GrainDefaultLook.BASE_WB_TEMP,
     wbTint: Float = GrainDefaultLook.BASE_WB_TINT,
     exposureEv: Float = 0f,
+    vignette: Float = 0f,
     lutGeneration: Long = 0L,
     liveUniforms: LiveRecipeUniforms = LiveRecipeUniforms.NEUTRAL,
     liveUniformGeneration: Long = 0L,
@@ -214,6 +215,7 @@ internal fun CameraLutViewfinder(
                 wbTemp = wbTemp,
                 wbTint = wbTint,
                 exposureEv = exposureEv,
+                vignette = vignette,
                 lutGeneration = lutGeneration,
                 liveUniforms = liveUniforms,
                 liveUniformGeneration = liveUniformGeneration,
@@ -257,6 +259,8 @@ private class CameraLutGlRenderer(
     private var uExtraCwDegLoc = -1
     private var uExtraMirrorXLoc = -1
     private var uCropScaleLoc = -1
+    @Volatile private var vignette = 0f
+    private var uVignetteLoc = -1
     private var uLutActiveLoc = -1
     private var uPreviewGainLoc = -1
     private var uWbRow0Loc = -1
@@ -347,6 +351,7 @@ private class CameraLutGlRenderer(
         wbTemp: Float,
         wbTint: Float,
         exposureEv: Float,
+        vignette: Float,
         lutGeneration: Long = 0L,
         liveUniforms: LiveRecipeUniforms = LiveRecipeUniforms.NEUTRAL,
         liveUniformGeneration: Long = 0L,
@@ -358,6 +363,7 @@ private class CameraLutGlRenderer(
         }
         this.liveUniforms = liveUniforms
         this.liveUniformGeneration = liveUniformGeneration
+        this.vignette = vignette
         this.lutEnabled = lutEnabled
         this.previewSize = previewSize
         this.sensorOrientation = sensorOrientation
@@ -483,6 +489,7 @@ private class CameraLutGlRenderer(
         uExtraCwDegLoc = GLES30.glGetUniformLocation(program, "uExtraCwDeg")
         uExtraMirrorXLoc = GLES30.glGetUniformLocation(program, "uExtraMirrorX")
         uCropScaleLoc = GLES30.glGetUniformLocation(program, "uCropScale")
+        uVignetteLoc = GLES30.glGetUniformLocation(program, "uVignette")
         uLutActiveLoc = GLES30.glGetUniformLocation(program, "uLutActive")
         uPreviewGainLoc = GLES30.glGetUniformLocation(program, "uPreviewGain")
         uWbRow0Loc = GLES30.glGetUniformLocation(program, "uWbRow0")
@@ -611,6 +618,7 @@ private class CameraLutGlRenderer(
         GLES30.glUniform1i(uExtraCwDegLoc, xform.extraCwDegrees)
         GLES30.glUniform1i(uExtraMirrorXLoc, if (xform.extraMirrorX) 1 else 0)
         GLES30.glUniform2f(uCropScaleLoc, xform.cropScaleX, xform.cropScaleY)
+        GLES30.glUniform1f(uVignetteLoc, vignette)
         GLES30.glUniform1f(uLutActiveLoc, if (lutEnabled && haveLut) 1f else 0f)
         GLES30.glUniform1f(uPreviewGainLoc, previewExposureGain)
 
@@ -727,9 +735,11 @@ private class CameraLutGlRenderer(
             uniform int uExtraMirrorX;
             uniform vec2 uCropScale;
             out vec2 vTexCoord;
+            out vec2 vFrame;
             void main() {
                 float sx = float(gl_VertexID & 1);
                 float sy = float((gl_VertexID >> 1) & 1);
+                vFrame = vec2(sx, sy);
                 gl_Position = vec4(sx * 2.0 - 1.0, sy * 2.0 - 1.0, 0.0, 1.0);
 
                 // 1. Center-crop in upright viewport space so aspect ratio is always exact.
@@ -758,6 +768,8 @@ private class CameraLutGlRenderer(
             precision highp sampler3D;
 
             in vec2 vTexCoord;
+            in vec2 vFrame;
+            uniform float uVignette;
             uniform samplerExternalOES uCameraTex;
             uniform sampler3D uLut;
             uniform float uLutActive;
@@ -879,9 +891,17 @@ private class CameraLutGlRenderer(
                 }
                 vec3 shaped = shaperEncode(clamp(wb, 0.0, 1.0));
                 // 3D LUT axes are uploaded as (width=B, height=G, depth=R) to match bakeCubeLut.
-                vec3 film = texture(uLut, vec3(shaped.b, shaped.g, shaped.r)).rgb;
+                // GL samples texel centers at (i + 0.5) / n. Match CPU trilinear x * (n - 1).
+                float n = float(textureSize(uLut, 0).x);
+                vec3 coord = (shaped.bgr * (n - 1.0) + 0.5) / n;
+                vec3 film = texture(uLut, coord).rgb;
                 if (uLiveGradeActive > 0.5) {
                     film = applyLiveRecipeGrade(film);
+                }
+                if (uVignette < 0.0) {
+                    // FastSpatialFilmFx uses the diagonal-normalized radius and linear RGB gain.
+                    float t = smoothstep(0.35, 1.0, length(vFrame - 0.5) * 1.41421356);
+                    film = shaperEncode(srgbToLinear(film) * exp2(0.018 * uVignette * t * t));
                 }
                 fragColor = vec4(clamp(film, 0.0, 1.0), 1.0);
             }

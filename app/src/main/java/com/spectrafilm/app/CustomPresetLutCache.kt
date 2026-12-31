@@ -39,7 +39,7 @@ internal enum class CustomPresetLutDomain(val code: Int, val tag: String) {
 internal object CustomPresetLutCache {
     const val CACHE_DIR = "custom_preset_luts"
     const val LUT_SIZE = 33
-    const val FORMAT_VERSION = 1
+    const val FORMAT_VERSION = 2
     private const val MAGIC = 0x564C5554 // "VLUT"
     private const val EXPECTED_FLOAT_COUNT = LUT_SIZE * LUT_SIZE * LUT_SIZE * 3
     private const val EXPECTED_PAYLOAD_BYTES = EXPECTED_FLOAT_COUNT * 4
@@ -364,6 +364,7 @@ internal object CustomPresetLutCache {
             shaper = SpektraEngine.SHAPER_SRGB,
         )
         val parsed = CubeLut.parse(result.text) ?: error("failed to parse baked custom preset LUT")
+        GrainLutCache.foldHighlightShoulder(parsed, look.highlights)
         foldPostGradeIntoLut(
             lut = parsed,
             saturation = look.saturation,

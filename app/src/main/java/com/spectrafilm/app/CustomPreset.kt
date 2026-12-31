@@ -489,7 +489,7 @@ internal object CustomPresetRules {
         val calibWbTemp = if (!isBw) state.lensCalibWbTemp else 0f
         val calibWbTint = if (!isBw) state.lensCalibWbTint else 0f
 
-        state.baselineVersion = GrainDefaultLook.BASELINE_VERSION
+        state.baselineVersion = maxOf(state.baselineVersion, GrainDefaultLook.BASELINE_VERSION)
         state.presetVersion = look.presetVersion
         // Base film ID is stored directly so deleting the custom preset never breaks rendering.
         state.grainPresetId = preset.baseFilmId

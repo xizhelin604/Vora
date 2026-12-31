@@ -16,6 +16,7 @@ package com.spectrafilm.app.camera
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import com.spectrafilm.app.CameraBaseRender
 import com.spectrafilm.app.AutoNormalizer
 import com.spectrafilm.app.ColorGrade
 import com.spectrafilm.app.CreativeWhiteBalance
@@ -119,6 +120,7 @@ internal object CameraDevelopQueue {
         val filmSelection: GrainFilmSelection = GrainFilmLibrary.defaultSelection(),
         val aspectRatio: GrainAspectRatio = GrainAspectRatio.R4_3,
         val aspectOrientation: GrainAspectOrientation = GrainAspectOrientation.AUTO,
+        val retryExisting: Boolean = false,
         val customRecipeJson: String? = null,
         val rotationDegrees: Int = 0,
         val lensCalibration: LensCalibrationOffset = LensCalibrationOffset.ZERO,
@@ -322,6 +324,7 @@ internal object CameraDevelopQueue {
                 isRaw = record.isRaw,
                 publishToGallery = false,
                 isExternalImport = record.origin == PhotoOrigin.IMPORTED,
+                retryExisting = true,
             ),
         )
     }
@@ -582,6 +585,8 @@ internal object CameraDevelopQueue {
             digitalZoomRatio = RawDigitalZoomCrop.sanitizeZoomRatio(effectiveState.digitalZoomRatio),
             rawSensorFullWidth = effectiveState.rawSensorFullWidth,
             rawSensorFullHeight = effectiveState.rawSensorFullHeight,
+            cameraBase = effectiveState.baselineVersion == CameraBaseRender.VERSION,
+            capture = effectiveState.sourceCameraMetadata.cameraBase,
         )
         val decoded = decodeSourceRequest(decodeRequest, THUMB_LONG_EDGE, dispatchers.io)
         decoded.image.use { linearImage ->
@@ -922,7 +927,10 @@ internal object CameraDevelopQueue {
         // Step 1: Full-resolution decode into linear ProPhoto (LibRaw for RAW/DNG, platform for JPEG).
         updateStage(if (job.isRaw) "解码 RAW 底片..." else "解码照片底片...", 0.20f)
         val tDecode0 = System.nanoTime()
-        val customState: ParamsState? = job.customRecipeJson?.let { rawJson ->
+        val retryRecipe = if (job.retryExisting && job.isRaw) withContext(dispatchers.io) {
+            Recipes.peek(app, Recipes.keyFor(job.contentUri))
+        } else null
+        val customState: ParamsState? = (job.customRecipeJson ?: retryRecipe?.params?.toString())?.let { rawJson ->
             ParamsState().also { s ->
                 Presets.decode(Presets.parseImportJson(rawJson), s)
                 s.gpuEngine = true
@@ -951,7 +959,7 @@ internal object CameraDevelopQueue {
             rawWhiteBalance = customState?.rawWhiteBalance ?: WhiteBalance.AS_SHOT,
             rawTemperature = customState?.rawTemperature ?: 5500f,
             rawTint = customState?.rawTint ?: 1f,
-            rotation = SourceRotation.fromDegrees(job.rotationDegrees),
+            rotation = SourceRotation.fromDegrees(retryRecipe?.manualRotationDeg ?: job.rotationDegrees),
             creativeTemp = 0f,
             creativeTint = 0f,
             balanceToFilmStock = false,
@@ -962,6 +970,8 @@ internal object CameraDevelopQueue {
             digitalZoomRatio = effectiveDigitalZoom,
             rawSensorFullWidth = effectiveRawFullW,
             rawSensorFullHeight = effectiveRawFullH,
+            cameraBase = job.isRaw && (customState == null || customState.baselineVersion == CameraBaseRender.VERSION),
+            capture = resolvedSourceMeta.cameraBase,
         )
         val decoded = try {
             decodeSourceRequest(decodeRequest, EXPORT_MAX_EDGE_PX, dispatchers.io)
@@ -1059,6 +1069,7 @@ internal object CameraDevelopQueue {
                     rawSensorFullWidth = if (job.isRaw) effectiveRawFullW else 0,
                     rawSensorFullHeight = if (job.isRaw) effectiveRawFullH else 0,
                 )
+                if (decoded.cameraBaseApplied) finalState.baselineVersion = CameraBaseRender.VERSION
                 autoWbTempStat = 0f
                 autoWbTintStat = 0f
                 meteredEvStat = 0f
@@ -1077,8 +1088,8 @@ internal object CameraDevelopQueue {
                     }
                 }
                 spektraParams = finalState.toParams(useSpectralLutFallback = true)
-            } else if (job.filmSelection.isRicohNegative && !job.isRaw) {
-                // JPG Negative capture/import: ISP already developed the frame, so strictly skip
+            } else if (job.filmSelection.isRicohNegative && (!job.isRaw || decoded.cameraBaseApplied)) {
+                // ISP or camera base already developed the frame, so strictly skip
                 // AutoNormalizer film metering & neutral film develop (prevent double-develop washout).
                 updateStage("写入 Negative Sidecar...", 0.45f)
                 val cleanCalib = job.lensCalibration.clamped()
@@ -1095,6 +1106,13 @@ internal object CameraDevelopQueue {
                 finalState = GrainFilmLibrary.createParamsState(job.filmSelection).apply {
                     aspectRatio = job.aspectRatio.id
                     aspectOrientation = job.aspectOrientation.id
+                    if (decoded.cameraBaseApplied) {
+                        baselineVersion = CameraBaseRender.VERSION
+                        autoExposure = false
+                        digitalZoomRatio = effectiveDigitalZoom
+                        rawSensorFullWidth = effectiveRawFullW
+                        rawSensorFullHeight = effectiveRawFullH
+                    }
                     lensCalibExposureEv = cleanCalib.exposureOffsetEv
                     lensCalibWbTemp = cleanCalib.tempOffset
                     lensCalibWbTint = cleanCalib.tintOffset
@@ -1125,11 +1143,15 @@ internal object CameraDevelopQueue {
                 // Step 2: Per-photo Auto-WB (skipped on B&W) -> single Auto-AE metering -> save sidecar.
                 updateStage("自动白平衡与测光归一化...", 0.45f)
                 val cleanCalib = job.lensCalibration.clamped()
+                val trustAsShotWb = (!job.isRaw && !job.isExternalImport) || (job.isRaw &&
+                    decodeRequest.rawWhiteBalance == WhiteBalance.AS_SHOT &&
+                    decoded.hasValidAsShotNeutral)
                 val wbPrepassRaw = AutoNormalizer.computeAutoWb(
                     linearImage = linearImage,
                     baseWbTemp = job.filmSelection.baseWbTemp,
                     baseWbTint = job.filmSelection.baseWbTint,
                     isMonochrome = job.filmSelection.isMonochrome,
+                    trustAsShotWb = trustAsShotWb,
                 )
                 val wbPrepass = if (job.filmSelection.isMonochrome || cleanCalib.isNeutral) {
                     wbPrepassRaw
@@ -1173,9 +1195,10 @@ internal object CameraDevelopQueue {
                     startedNs = tNorm0,
                     selection = job.filmSelection,
                     lensCalibration = cleanCalib,
-                    isRaw = job.isRaw,
+                    isRaw = job.isRaw && !decoded.cameraBaseApplied,
                 )
                 finalState = normalized.params
+                if (decoded.cameraBaseApplied) finalState.baselineVersion = CameraBaseRender.VERSION
                 finalState.aspectRatio = job.aspectRatio.id
                 finalState.aspectOrientation = job.aspectOrientation.id
                 if (job.isRaw && RawDigitalZoomCrop.isActive(effectiveDigitalZoom)) {
@@ -1191,8 +1214,7 @@ internal object CameraDevelopQueue {
                 meteredEvStat = normalized.stats.meteredEv
                 activeLookLabel = job.filmSelection.displayName
 
-                // Persist the non-destructive sidecar recipe immediately (keeping autoExposure=true
-                // so opening this photo in the editor restores the exact normalized film look).
+                // Freeze the decode domain and metering decision before saving the recipe.
                 val recipeKey = Recipes.keyFor(job.contentUri)
                 if (recipeKey != null) {
                     val paramsJson = Presets.toJsonString(finalState)
@@ -1270,7 +1292,7 @@ internal object CameraDevelopQueue {
             val outHeight: Int
             var gradeAndPackMs = 0L
             var codecMs = 0L
-            val configHash = runCatching { GrainThumbConfigHash.compute(finalState, job.rotationDegrees) }
+            val configHash = runCatching { GrainThumbConfigHash.compute(finalState, decodeRequest.rotation.degrees) }
                 .getOrDefault("")
             val tEnc0: Long
             try {
@@ -1286,7 +1308,7 @@ internal object CameraDevelopQueue {
                 } else {
                     engineTimingRaw = when {
                         isOriginalCapture -> "original=direct"
-                        negRoute == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY -> "negative_jpg=lut33_fused"
+                        negRoute == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY -> "negative_direct=lut33_fused"
                         useMonoFastLut -> "mono=lut33_fused"
                         else -> ""
                     }

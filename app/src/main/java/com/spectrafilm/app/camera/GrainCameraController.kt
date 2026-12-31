@@ -49,6 +49,7 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.spectrafilm.app.Diag
 import com.spectrafilm.app.SharedSourceCopies
+import com.spectrafilm.app.CameraBaseMetadata
 import com.spectrafilm.app.SourceCameraMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -1237,7 +1238,25 @@ internal class GrainCameraController(
                 fallbackLensAperture = lens.aperture,
                 requestedTargetEquiv35mm = snap.targetEquiv35mm,
             )
+            val baseMetadata = if (lens.isRaw) {
+                val sensor = resolvedDng.captureResult
+                val curves = runCatching {
+                    val curve = sensor.get(CaptureResult.TONEMAP_CURVE) ?: result.get(CaptureResult.TONEMAP_CURVE)
+                    if (curve == null) emptyList() else List(3) { channel ->
+                        val count = curve.getPointCount(channel)
+                        require(count in 2..1024)
+                        FloatArray(count * 2).also { curve.copyColorCurve(channel, it, 0) }.toList()
+                    }
+                }.getOrDefault(emptyList())
+                val black = runCatching {
+                    (sensor.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)
+                        ?: result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL))?.toList()
+                }.getOrNull().orEmpty().filter { it.isFinite() }
+                val steps = sensor.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: captureAeSteps ?: 0
+                CameraBaseMetadata(curves, black, steps * lens.aeCompensationStep, isManualExposure)
+            } else null
             val opticalMetadata = SourceCameraMetadata(
+                cameraBase = baseMetadata,
                 make = Build.MANUFACTURER?.takeIf { it.isNotBlank() },
                 model = Build.MODEL?.takeIf { it.isNotBlank() },
                 focalLengthMm = resolvedOptical.physicalFocalLengthMm.takeIf { it > 0.1f },
@@ -1329,7 +1348,8 @@ internal class GrainCameraController(
                     "eq35=${resolvedOptical.equivFocalLength35mm}mm f/${resolvedOptical.aperture} " +
                     "evSteps=$captureAeSteps wl=$whiteLevel cfa=$cfa orient=$dngSensorOrientation " +
                     "lsc=${lens.supportsLensShadingMapOn} capture=${captureMs}ms write=${writeMs}ms " +
-                    "bytes=${outFile.length()} iso=$iso expNs=$expNs",
+                    "bytes=${outFile.length()} iso=$iso expNs=$expNs" +
+                    (baseMetadata?.let { " curvePoints=${it.curves.map { c -> c.size / 2 }} black=${it.black} aeEv=${it.aeEv}" } ?: ""),
             )
 
             val effectiveExifOrientation = if (lens.isRaw) {

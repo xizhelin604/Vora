@@ -333,6 +333,8 @@ private suspend fun exportBatchPhoto(
         digitalZoomRatio = RawDigitalZoomCrop.sanitizeZoomRatio(state.digitalZoomRatio),
         rawSensorFullWidth = state.rawSensorFullWidth,
         rawSensorFullHeight = state.rawSensorFullHeight,
+        cameraBase = state.baselineVersion == CameraBaseRender.VERSION,
+        capture = state.sourceCameraMetadata.cameraBase,
     )
     val savedMeta = state.sourceCameraMetadata.takeUnless { it.isEmpty }
     val overrideOptical = savedMeta != null && !GrainScaleNormalizer.isExternalCameraSource(savedMeta)
@@ -349,7 +351,7 @@ private suspend fun exportBatchPhoto(
     val image = decodeSourceRequest(request, EXPORT_MAX_EDGE_PX, io).image
     val effectiveParams = GrainScaleNormalizer.applyToSpektraParams(
         params = GrainAspectRatio.applyToSpektraParams(
-            params = if (isNegative) RicohNegativePipeline.neutralDevelopParams(state, params) else params,
+            params = if (negRoute == NegativeRenderRoute.NEGATIVE_RAW_NEUTRAL_THEN_DIGITAL) RicohNegativePipeline.neutralDevelopParams(state, params) else params,
             imgW = image.width,
             imgH = image.height,
             aspectRatioId = state.aspectRatio,
@@ -358,14 +360,17 @@ private suspend fun exportBatchPhoto(
         imageWidth = image.width,
         imageHeight = image.height,
     )
-    if (negRoute == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY && negConfig != null &&
+    if ((negRoute == NegativeRenderRoute.NEGATIVE_JPG_DIGITAL_ONLY || GrainFilmLibrary.isOriginalLook(state)) &&
         (descriptor.encoder == OutputEncoder.ANDROID_BITMAP_PNG || descriptor.encoder == OutputEncoder.ANDROID_BITMAP_JPEG)
     ) {
         var bitmap: Bitmap? = null
         try {
             val adjustments = edit.adjustments.withSkinFoundOn(app, image, effectiveParams.io)
             val full = try {
-                RicohNegativePipeline.renderJpgDirectToBitmap(
+                if (negConfig == null) renderOriginalLinearBitmap(
+                    image, effectiveParams, state.exposureCompensationEv, state.saturation, state.vibrance,
+                    state.gamutCompress, adjustments, state.skinTone,
+                ) else RicohNegativePipeline.renderJpgDirectToBitmap(
                     src = image,
                     params = effectiveParams,
                     config = negConfig,
