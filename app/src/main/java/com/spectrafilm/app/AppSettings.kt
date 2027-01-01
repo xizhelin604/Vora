@@ -364,6 +364,20 @@ class AppSettings private constructor(
         }.getOrNull() ?: com.spectrafilm.app.watermark.WatermarkConfig.DEFAULT
         set(v) { store.edit { it[KEY_WATERMARK_CONFIG] = v.toJson().toString() } }
 
+    internal var sheetStyle: com.spectrafilm.app.contactsheet.SheetStyle
+        get() = com.spectrafilm.app.contactsheet.SheetStyle(
+            warm = store[KEY_SHEET_WARM] ?: false,
+            sprockets = store[KEY_SHEET_SPROCKETS] ?: false,
+            originalRatio = store[KEY_SHEET_RATIO] ?: false,
+            scattered = store[KEY_SHEET_SCATTERED] ?: false,
+        )
+        set(value) = store.edit {
+            it[KEY_SHEET_WARM] = value.warm
+            it[KEY_SHEET_SPROCKETS] = value.sprockets
+            it[KEY_SHEET_RATIO] = value.originalRatio
+            it[KEY_SHEET_SCATTERED] = value.scattered
+        }
+
     override var alwaysShowFestiveWatermark: Boolean
         get() = store[KEY_ALWAYS_SHOW_FESTIVE_WATERMARK] ?: false
         set(v) { store.edit { it[KEY_ALWAYS_SHOW_FESTIVE_WATERMARK] = v } }
@@ -433,6 +447,10 @@ class AppSettings private constructor(
         // New in DataStore only, like KEY_EXPORT_BORDER: not in MIGRATED_KEYS.
         private val KEY_EXPORT_FRAME = stringPreferencesKey("export_frame")
         private val KEY_WATERMARK_CONFIG = stringPreferencesKey("vora_watermark_config")
+        private val KEY_SHEET_SCATTERED = booleanPreferencesKey("sheet_scattered")
+        private val KEY_SHEET_WARM = booleanPreferencesKey("sheet_warm")
+        private val KEY_SHEET_SPROCKETS = booleanPreferencesKey("sheet_sprockets")
+        private val KEY_SHEET_RATIO = booleanPreferencesKey("sheet_original_ratio")
         private val KEY_ALWAYS_SHOW_FESTIVE_WATERMARK = booleanPreferencesKey("always_show_festive_watermark")
         private val KEY_FULL_SCREEN = booleanPreferencesKey("full_screen_editing")
         private val KEY_HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")

@@ -824,7 +824,8 @@ internal fun AppRoot(
         }
         SnackbarHost(
             hostState = shareMessages,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                .padding(bottom = if (screen == Screen.LIGHTBOX) 156.dp else 88.dp),
         ) { data ->
             Snackbar(containerColor = SpektraBrand.lightboxSurface, contentColor = SpektraBrand.onCanvas) {
                 Text(data.visuals.message, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)

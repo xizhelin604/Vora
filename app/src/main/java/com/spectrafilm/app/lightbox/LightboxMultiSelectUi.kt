@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.spectrafilm.app.contactsheet.MAX_FRAMES
 import com.spectrafilm.app.DropdownGroup
 import com.spectrafilm.app.GrainAspectRatio
 import com.spectrafilm.app.GrainFilmLibrary
@@ -228,6 +229,7 @@ internal fun LightboxSelectionBottomBar(
     onEdit: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
+    onSheet: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val actionsEnabled = selectedCount > 0 && !busy
@@ -271,6 +273,17 @@ internal fun LightboxSelectionBottomBar(
                             .testTag(GrainLayoutTestTags.LIGHTBOX_SELECTION_EDIT_BUTTON),
                     )
                     SelectionDockDivider()
+                    if (selectedCount in 2..MAX_FRAMES) {
+                        SelectionDockAction(
+                            icon = SpectraIcons.GridView,
+                            label = stringResource(R.string.cs_action),
+                            tint = SpektraBrand.cameraAccentAmber,
+                            enabled = actionsEnabled,
+                            onClick = onSheet,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SelectionDockDivider()
+                    }
                     SelectionDockAction(
                         icon = SpectraIcons.Export,
                         label = stringResource(R.string.lightbox_selection_export),

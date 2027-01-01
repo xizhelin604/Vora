@@ -99,6 +99,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -132,6 +133,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.spectrafilm.app.AppSettings
 import com.spectrafilm.app.DropdownGroup
 import com.spectrafilm.app.ImportedBatch
+import com.spectrafilm.app.contactsheet.ContactSheetScreen
+import com.spectrafilm.app.contactsheet.MAX_FRAMES
+import com.spectrafilm.app.contactsheet.SheetPill
 import com.spectrafilm.app.EngineHolder
 import com.spectrafilm.app.ExportFormat
 import com.spectrafilm.app.FrameSpec
@@ -149,6 +153,7 @@ import com.spectrafilm.app.R
 import com.spectrafilm.app.SpectraIcons
 import com.spectrafilm.app.SpektraBrand
 import com.spectrafilm.app.VoraSmokedGlassDialog
+import com.spectrafilm.app.VoraSmokedGlassSnackbar
 import com.spectrafilm.app.VoraSmokedGlassTier
 import com.spectrafilm.app.StockCatalog
 import com.spectrafilm.app.VoraExportFramePrefs
@@ -572,10 +577,26 @@ internal fun LightboxScreen(
         records.filter { it.status == DevelopStatus.READY }
     }
     val gridState = rememberLazyGridState()
+    var sheetIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var sheetOffer by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var clippedSheet by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(sheetOffer, selectionMode) {
+        if (sheetOffer.isEmpty()) return@LaunchedEffect
+        if (!selectionMode) delay(7000)
+        sheetOffer = arrayListOf()
+    }
+    val tooMany = selectedIds.size > MAX_FRAMES
+    LaunchedEffect(tooMany) {
+        if (tooMany) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(resources.getString(R.string.cs_limit, MAX_FRAMES))
+        }
+    }
     var highlighted by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(importedBatch, orderedSelectableIds) {
         val batch = importedBatch ?: return@LaunchedEffect
-        val ids = batch.frames.mapTo(mutableSetOf()) { it.id }
+        sheetIds = arrayListOf()
+        val ids = batch.frames.mapTo(linkedSetOf()) { it.id }
         // Each date header occupies one additional grid slot. Re-shared frames can be
         // far down the roll, and a hot start can retain an arbitrary scroll position.
         var offset = 0
@@ -586,6 +607,7 @@ internal fun LightboxScreen(
                 failedDialogRecord = null
                 gridState.scrollToItem(if (index == 0) offset else offset + 1 + index)
                 highlighted = ids
+                sheetOffer = if (batch.multiple && ids.size >= 2) ArrayList(ids) else arrayListOf()
                 onBatchLocated()
                 break
             }
@@ -597,6 +619,10 @@ internal fun LightboxScreen(
             delay(3500)
             highlighted = emptySet()
         }
+    }
+    if (sheetIds.isNotEmpty()) {
+        ContactSheetScreen(sheetIds, clippedSheet) { sheetIds = arrayListOf() }
+        return
     }
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val columns = remember(screenWidthDp) {
@@ -826,6 +852,10 @@ internal fun LightboxScreen(
                 hazeState = hazeState,
                 selectedCount = selectedIds.size,
                 busy = batchEditApplying || batchDeleting || (batchExportProgress?.finished == false),
+                onSheet = {
+                    clippedSheet = false
+                    sheetIds = ArrayList(selectedRecordsInOrder.map { it.id })
+                },
                 onEdit = {
                     GrainHaptics.detentTick(context)
                     batchEditOpen = true
@@ -844,6 +874,18 @@ internal fun LightboxScreen(
             )
         }
 
+        if (sheetOffer.size >= 2 && !selectionMode) {
+            SheetPill(
+                message = stringResource(R.string.cs_imported, sheetOffer.size),
+                action = stringResource(R.string.cs_make),
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 92.dp),
+            ) {
+                clippedSheet = sheetOffer.size > MAX_FRAMES
+                sheetIds = ArrayList(sheetOffer.take(MAX_FRAMES))
+                sheetOffer = arrayListOf()
+            }
+        }
+
         // Smoked Liquid Glass snackbar host floated cleanly above the bottom-right camera capsule
         SnackbarHost(
             hostState = snackbarHostState,
@@ -856,7 +898,9 @@ internal fun LightboxScreen(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 88.dp),
             snackbar = { data ->
-                GrainGlassSnackbar(
+                if (tooMany && data.visuals.message == resources.getString(R.string.cs_limit, MAX_FRAMES)) {
+                    VoraSmokedGlassSnackbar(data, hazeState = hazeState)
+                } else GrainGlassSnackbar(
                     hazeState = hazeState,
                     snackbarData = data,
                     backdropColor = SpektraBrand.lightboxBackground,
