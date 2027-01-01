@@ -186,6 +186,7 @@ internal class AppViewModelFactory(
             AlbumsViewModel::class.java -> albumsViewModel()
             GalleryViewModel::class.java -> galleryViewModel()
             EditorViewModel::class.java -> editorViewModel()
+            ExternalShareHandler::class.java -> ExternalShareHandler()
             ExportViewModel::class.java -> ExportViewModel()
             PresetViewModel::class.java -> PresetViewModel()
             EditorToolViewModel::class.java -> EditorToolViewModel()

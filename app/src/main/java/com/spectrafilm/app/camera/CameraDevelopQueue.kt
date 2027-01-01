@@ -363,6 +363,7 @@ internal object CameraDevelopQueue {
                 displayName = record.sourceName,
                 isRaw = record.isRaw,
                 publishToGallery = false,
+                isExternalImport = record.origin == PhotoOrigin.IMPORTED,
                 customRecipeJson = paramsJson,
                 rotationDegrees = rotationDegrees,
             ),
@@ -970,7 +971,9 @@ internal object CameraDevelopQueue {
             digitalZoomRatio = effectiveDigitalZoom,
             rawSensorFullWidth = effectiveRawFullW,
             rawSensorFullHeight = effectiveRawFullH,
-            cameraBase = job.isRaw && (customState == null || customState.baselineVersion == CameraBaseRender.VERSION),
+            // Only native captures have a calibrated camera base. Imported RAWs use the external path.
+            cameraBase = job.isRaw && !job.isExternalImport &&
+                (customState == null || customState.baselineVersion == CameraBaseRender.VERSION),
             capture = resolvedSourceMeta.cameraBase,
         )
         val decoded = try {

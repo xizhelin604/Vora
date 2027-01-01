@@ -3,13 +3,12 @@
  * Film modeling powered by spektrafilm.
  *
  * The Activity: edge-to-edge window setup, crash handler, export-journal recovery, inbound
- * VIEW/SEND intents and the themed setContent around [AppRoot]. The editor itself lives in
+ * image shares and the themed setContent around [AppRoot]. The editor itself lives in
  * EditorScreen.kt, navigation in AppRoot.kt, decoding in SourceDecoding.kt (#273).
  */
 package com.spectrafilm.app
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -27,15 +26,11 @@ class MainActivity : ComponentActivity() {
     /** Everything the composables need from this Activity (AppHost.kt, #273). */
     private val host: AppHost by lazy { appHost() }
 
-    /** Routes a launching intent: a multi-photo share to the Library, anything else to the editor. */
     private fun deliver(intent: Intent?) {
-        if (LauncherShortcut.fromAction(intent?.action) != null) return
-        val batch = AlbumImports.sharedUris(intent)
-        if (batch.isNotEmpty()) {
-            host.incomingShareBatch.value = batch.map(Uri::toString)
-        } else {
-            host.incomingImageIntent.value = intent
-        }
+        if (intent == null || !ExternalShareHandler.accepts(intent.action)) return
+        host.shares.receive(applicationContext, intent)
+        // Keep only a neutral launch intent in the Activity, never the sender's extras.
+        setIntent(Intent(Intent.ACTION_MAIN))
     }
 
     /** Lists the editor's shortcuts in the system keyboard-shortcuts helper (Meta+/). */
@@ -105,7 +100,7 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.Composer.setDiagnosticStackTraceEnabled(true)
         }
         super.onCreate(savedInstanceState)
-        // Only on a fresh launch: a recreated Activity still holds its original VIEW/SEND
+        // Only on a fresh launch: a recreated Activity still holds its original share
         // intent and must not replay it after configuration change or process death.
         if (savedInstanceState == null) deliver(intent)
         // Only on a fresh launch: a recreated Activity still holds the shortcut intent, and

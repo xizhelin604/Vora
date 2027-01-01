@@ -12,7 +12,6 @@ package com.spectrafilm.app
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
@@ -29,18 +28,6 @@ internal fun interface AlbumImporter {
 
 internal object AlbumImports {
     const val DIR = "imported"
-
-    /** The URIs of a SEND_MULTIPLE (or a single SEND) share, content:// only. */
-    fun sharedUris(intent: Intent?): List<Uri> {
-        if (intent?.action != Intent.ACTION_SEND_MULTIPLE) return emptyList()
-        val list: List<Uri>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-        }
-        return list.orEmpty().filter { it.scheme == android.content.ContentResolver.SCHEME_CONTENT }.distinct()
-    }
 
     /** True when [uri] is one of the Imported album's own copies (FileProvider path "imported"). */
     fun isCopy(context: Context, uri: String): Boolean =

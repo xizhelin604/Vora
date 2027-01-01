@@ -22,11 +22,16 @@ import android.webkit.MimeTypeMap
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import com.spectrafilm.app.Diag
+import com.spectrafilm.app.ExternalShareHandler
+import com.spectrafilm.app.ImageShare
+import com.spectrafilm.app.ImportedBatch
+import com.spectrafilm.app.R
 import com.spectrafilm.app.SharedSourceCopies
 import com.spectrafilm.app.SourceFileKind
 import com.spectrafilm.app.appContainer
 import com.spectrafilm.app.camera.CameraDevelopQueue
 import com.spectrafilm.app.camera.CaptureFilmRoll
+import com.spectrafilm.app.camera.CapturedPhotoRecord
 import com.spectrafilm.app.camera.DevelopStatus
 import com.spectrafilm.app.detectSourceKind
 import kotlinx.coroutines.CancellationException
@@ -576,22 +581,8 @@ internal object ExternalPhotoImporter {
                     return@executeSerialImportBatch ExternalImportItemOutcome.Duplicate
                 }
 
-                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
-                    .format(Date(baseTimeMs + index))
-                val id = existing?.id ?: "IMP_${stamp}_${seq.incrementAndGet()}"
-                // Keep batch items ordered near the top of the Lightbox ("今天").
-                val importedAtMs = baseTimeMs + (total - index)
-
                 reportStage(meta.displayName, "正在加入显影队列…")
-                CameraDevelopQueue.enqueueImported(
-                    context = app,
-                    id = id,
-                    contentUri = durableUri,
-                    displayName = meta.displayName,
-                    isRaw = accepted.isRaw,
-                    sourceExtension = accepted.extension,
-                    importedAtMs = importedAtMs,
-                )
+                enqueue(app, durableUri, meta.displayName, accepted, baseTimeMs, index, total, existing)
                 ExternalImportItemOutcome.Enqueued
             }
 
@@ -602,6 +593,67 @@ internal object ExternalPhotoImporter {
             )
             summary
         }
+
+    private fun enqueue(
+        app: Context,
+        uri: Uri,
+        name: String,
+        accepted: ExternalImportClassification.Accepted,
+        baseTimeMs: Long,
+        index: Int,
+        total: Int,
+        existing: CapturedPhotoRecord?,
+    ) {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date(baseTimeMs + index))
+        CameraDevelopQueue.enqueueImported(
+            context = app,
+            id = existing?.id ?: "IMP_${stamp}_${seq.incrementAndGet()}",
+            contentUri = uri,
+            displayName = name,
+            isRaw = accepted.isRaw,
+            sourceExtension = accepted.extension,
+            importedAtMs = baseTimeMs + (total - index),
+        )
+    }
+
+    /** Shares always get a validated snapshot. Reuse the picker’s serial runner, film roll
+     * and external develop entry, without attempting to keep a sender's temporary grant. */
+    suspend fun importShare(
+        app: Context,
+        share: ImageShare,
+        onProgress: (ExternalImportProgress) -> Unit,
+    ): ImportedBatch = withContext(Dispatchers.IO) {
+        CaptureFilmRoll.ensureLoaded(app)
+        val baseTime = System.currentTimeMillis()
+        val frames = linkedMapOf<String, CapturedPhotoRecord>()
+        val rejected = ExternalImportItemOutcome.Rejected(app.getString(R.string.share_unreadable))
+        val summary = executeSerialImportBatch(
+            rawItems = share.uris,
+            maxCount = ExternalShareHandler.LIMIT,
+            onProgress = onProgress,
+        ) { uri, index, total, _ ->
+            if (uri.scheme != "content" || uri.authority?.substringAfterLast('@') == SharedSourceCopies.authority(app)) {
+                return@executeSerialImportBatch rejected
+            }
+            val meta = queryMetadata(app, uri)
+            if (classifyExternalImport(meta.displayName, meta.mimeType, meta.sizeBytes) is ExternalImportClassification.Rejected) {
+                return@executeSerialImportBatch rejected
+            }
+            SharedImageCopy.withCopy(app, uri) { local, ext ->
+                val existing = CaptureFilmRoll.findBySourceUri(app, local.toString())
+                val duplicate = existing != null && existing.status != DevelopStatus.FAILED
+                if (!duplicate) {
+                    val accepted = ExternalImportClassification.Accepted(ext == "dng", ext.uppercase(Locale.ROOT))
+                    val name = meta.displayName.substringAfterLast('/').substringBeforeLast('.').take(240)
+                    enqueue(app, local, "$name.$ext", accepted, baseTime, index, total, existing)
+                }
+                val record = checkNotNull(CaptureFilmRoll.findBySourceUri(app, local.toString()))
+                frames[record.id] = record
+                if (duplicate) ExternalImportItemOutcome.Duplicate else ExternalImportItemOutcome.Enqueued
+            }
+        }
+        ImportedBatch(frames.values.toList(), share.multiple, share.invalid || summary.rejectedReasons.isNotEmpty())
+    }
 
     internal fun deleteOwnedCopyIfUnused(
         context: Context,
@@ -624,18 +676,22 @@ internal object ExternalPhotoImporter {
         input: InputStream,
         dir: File,
         target: File,
+        maxBytes: Long = Long.MAX_VALUE,
         checkCancelled: () -> Unit = {},
     ): File {
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("cannot create $dir")
         val partial = File(dir, "${target.name}$PARTIAL_SUFFIX${System.nanoTime()}")
         val buffer = ByteArray(COPY_BUFFER_BYTES)
         try {
+            var copied = 0L
             partial.outputStream().use { out ->
                 while (true) {
                     checkCancelled()
                     val read = input.read(buffer)
                     if (read < 0) break
                     if (read > 0) {
+                        copied += read
+                        if (copied > maxBytes) throw IOException("Input exceeds copy limit")
                         out.write(buffer, 0, read)
                     }
                 }
@@ -734,7 +790,7 @@ internal object ExternalPhotoImporter {
             if (!target.isFile || target.length() == 0L) {
                 onCopyStart()
                 resolver.openInputStream(uri)?.use { input ->
-                    writeCopyCancellable(input, dir, target, checkCancelled)
+                    writeCopyCancellable(input, dir, target, checkCancelled = checkCancelled)
                 } ?: return null
             }
             return FileProvider.getUriForFile(app, SharedSourceCopies.authority(app), target)

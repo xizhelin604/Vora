@@ -2,4 +2,8 @@
 <!-- Spektrafilm for Android. GPLv3. -->
 <resources>
     <string name="app_name">Vora</string>
+    <string name="share_unreadable">Couldn’t open the shared image</string>
+    <string name="share_limit">Importing only the first %1$d</string>
+    <string name="share_skipped">Skipped unreadable images</string>
+    <string name="share_preparing">Preparing photo…</string>
 </resources>

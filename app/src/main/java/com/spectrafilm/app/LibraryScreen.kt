@@ -76,7 +76,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -118,9 +117,6 @@ internal fun LibraryDestination(
     vm: LibraryViewModel,
     albumsVm: AlbumsViewModel,
     galleryVm: GalleryViewModel,
-    /** Photos shared in from another app, to import into the Imported album; null when none. */
-    sharedIn: List<String>?,
-    onSharedInTaken: () -> Unit,
     /** The source open in the editor, outlined and scrolled to when it is in this folder. */
     currentUri: String?,
     onBack: () -> Unit,
@@ -162,12 +158,6 @@ internal fun LibraryDestination(
                 }
             }
         }
-    }
-    // Taken once: cleared before the import runs, so a recomposition cannot start it twice.
-    LaunchedEffect(sharedIn) {
-        val uris = sharedIn ?: return@LaunchedEffect
-        onSharedInTaken()
-        importInto(uris, false)
     }
     // The frames a slideshow plays; null when none is up. Not saved: a slideshow is a moment.
     // It is drawn OVER the browsing UI, not instead of it, so the grid's scroll position and

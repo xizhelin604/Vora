@@ -10,6 +10,8 @@ package com.spectrafilm.app
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -150,7 +152,7 @@ internal fun AppRoot(
     val versionsVm = host.versionsVm
     val incomingImageIntent = host.incomingImageIntent
     val launcherShortcut = host.launcherShortcut
-    val incomingShareBatch = host.incomingShareBatch
+    val shares = host.shares
     val heldDropPermissions = host.heldDropPermissions
     val ctx = LocalContext.current
     // Reads evaluated DURING composition go through LocalResources, not ctx: unlike
@@ -387,8 +389,7 @@ internal fun AppRoot(
     }
     fun popToEditor() = openEditor(grow = growIntoEditor)
 
-    // External VIEW/SEND single-photo launch intents route straight into the Editor on top of
-    // Lightbox so Back still returns to the Lightbox.
+    // Internal editor requests are never registered as public VIEW handlers.
     val pendingExternalImage by incomingImageIntent
     LaunchedEffect(pendingExternalImage) {
         val intent = pendingExternalImage ?: return@LaunchedEffect
@@ -423,16 +424,25 @@ internal fun AppRoot(
             null -> Unit
         }
     }
-    // Several photos shared in at once: the Library imports them into its Imported album.
-    // Left set here; the Library clears it once it has started the import.
-    val pendingShareBatch by incomingShareBatch
-    LaunchedEffect(pendingShareBatch) {
-        if (pendingShareBatch == null || backStack.lastOrNull() == LibraryRoute) return@LaunchedEffect
-        navigate {
-            growIntoEditor = false
-            while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-            backStack.add(LibraryRoute)
+    val batch = shares.pending
+    LaunchedEffect(batch) {
+        if (batch == null) return@LaunchedEffect
+        when (batch.destination) {
+            ShareDestination.EDITOR -> {
+                val frame = batch.frames.single()
+                PhotoBrowse.frames = emptyList()
+                incomingImageIntent.value = Intent(Intent.ACTION_VIEW, frame.sourceUri.toUri())
+                    .putExtra(Intent.EXTRA_TITLE, frame.sourceName)
+                openEditor()
+            }
+            ShareDestination.LIGHTBOX -> {
+                popToLightbox()
+                shares.focus = batch
+                if (batch.skipped && shares.notice == null) shares.notice = R.string.share_skipped
+            }
+            ShareDestination.FAILED -> shares.notice = R.string.share_unreadable
         }
+        shares.consume(batch)
     }
 
     LaunchedEffect(editorEntryGeneration) {
@@ -535,6 +545,13 @@ internal fun AppRoot(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
+        shares.progress?.let { progress ->
+            com.spectrafilm.app.lightbox.LightboxImportProgressDialog(
+                progress = progress,
+                onCancel = { shares.cancel() },
+                fromShare = true,
+            )
+        }
         // NavDisplay gives each entry its own rememberSaveable bucket, so EditorScreen's
         // source identity and rotation survive a trip to Settings and back (without that
         // the editor came back on the synthetic demo image). System and predictive back
@@ -569,6 +586,8 @@ internal fun AppRoot(
             entryProvider = entryProvider {
                 entry<LightboxRoute> {
                     com.spectrafilm.app.lightbox.LightboxScreen(
+                        importedBatch = shares.focus,
+                        onBatchLocated = { shares.focus = null },
                         onOpenCamera = { push(CameraRoute) },
                         onOpenPhoto = { record, allReady ->
                             PhotoBrowse.frames = allReady.map {
@@ -731,8 +750,6 @@ internal fun AppRoot(
                         vm = libraryVm,
                         albumsVm = albumsVm,
                         galleryVm = galleryVm,
-                        sharedIn = incomingShareBatch.value,
-                        onSharedInTaken = { incomingShareBatch.value = null },
                         currentUri = activeRestoration.source.uri,
                         onBack = { pop() },
                         onOpen = { uri, frames ->
@@ -793,6 +810,26 @@ internal fun AppRoot(
                 }
             },
         )
+
+        val shareMessages = remember { SnackbarHostState() }
+        val notice = shares.notice
+        val importing = shares.progress != null
+        LaunchedEffect(notice, importing) {
+            if (notice == null || importing) return@LaunchedEffect
+            val message = if (notice == R.string.share_limit) {
+                res.getString(notice, ExternalShareHandler.LIMIT)
+            } else res.getString(notice)
+            shareMessages.showSnackbar(message)
+            shares.notice = null
+        }
+        SnackbarHost(
+            hostState = shareMessages,
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp),
+        ) { data ->
+            Snackbar(containerColor = SpektraBrand.lightboxSurface, contentColor = SpektraBrand.onCanvas) {
+                Text(data.visuals.message, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
 
         if (showOnboarding && screen == Screen.EDITOR) {
             WelcomeFlow(onFinish = { settings.seenOnboarding = true; showOnboarding = false })

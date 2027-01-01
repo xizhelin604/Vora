@@ -841,6 +841,7 @@ private fun BatchQuickActionRow(
 internal fun LightboxImportProgressDialog(
     progress: ExternalImportProgress,
     onCancel: () -> Unit,
+    fromShare: Boolean = false,
 ) {
     Dialog(
         onDismissRequest = {},
@@ -883,7 +884,7 @@ internal fun LightboxImportProgressDialog(
                     )
                 }
 
-                val detailText = buildString {
+                val detailText = if (fromShare) stringResource(R.string.share_preparing) else buildString {
                     if (progress.currentName.isNotBlank()) {
                         append(progress.currentName)
                         if (progress.stageLabel.isNotBlank()) {
@@ -920,6 +921,10 @@ internal fun LightboxImportProgressDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     val statusSummary = when {
+                        fromShare -> stringResource(
+                            R.string.lightbox_import_progress_footer,
+                            com.spectrafilm.app.ExternalShareHandler.LIMIT,
+                        )
                         progress.enqueuedCount > 0 || progress.duplicateCount > 0 || progress.rejectedCount > 0 ->
                             buildList {
                                 if (progress.enqueuedCount > 0) add("已入队 ${progress.enqueuedCount}")

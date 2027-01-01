@@ -2,4 +2,8 @@
 <!-- Simplified Chinese. Translation by q8987308-design (https://github.com/q8987308-design/Spektrafilm-android, GPLv3). -->
 <resources>
     <string name="app_name">Vora</string>
+    <string name="share_unreadable">无法打开分享的图片</string>
+    <string name="share_limit">仅导入前 %1$d 张图片</string>
+    <string name="share_skipped">已跳过无法读取的图片</string>
+    <string name="share_preparing">正在准备照片…</string>
 </resources>

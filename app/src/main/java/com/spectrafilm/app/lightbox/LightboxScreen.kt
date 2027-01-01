@@ -131,6 +131,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.spectrafilm.app.AppSettings
 import com.spectrafilm.app.DropdownGroup
+import com.spectrafilm.app.ImportedBatch
 import com.spectrafilm.app.EngineHolder
 import com.spectrafilm.app.ExportFormat
 import com.spectrafilm.app.FrameSpec
@@ -166,6 +167,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -244,6 +246,8 @@ internal object LightboxThumbCache {
 
 @Composable
 internal fun LightboxScreen(
+    importedBatch: ImportedBatch?,
+    onBatchLocated: () -> Unit,
     onOpenCamera: () -> Unit,
     onOpenPhoto: (record: CapturedPhotoRecord, allReadyInOrder: List<CapturedPhotoRecord>) -> Unit,
     onOpenFolderLibrary: () -> Unit,
@@ -568,6 +572,32 @@ internal fun LightboxScreen(
         records.filter { it.status == DevelopStatus.READY }
     }
     val gridState = rememberLazyGridState()
+    var highlighted by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(importedBatch, orderedSelectableIds) {
+        val batch = importedBatch ?: return@LaunchedEffect
+        val ids = batch.frames.mapTo(mutableSetOf()) { it.id }
+        // Each date header occupies one additional grid slot. Re-shared frames can be
+        // far down the roll, and a hot start can retain an arbitrary scroll position.
+        var offset = 0
+        for (section in sections) {
+            val index = section.items.indexOfFirst { it.id in ids }
+            if (index >= 0) {
+                exitSelectionMode()
+                failedDialogRecord = null
+                gridState.scrollToItem(if (index == 0) offset else offset + 1 + index)
+                highlighted = ids
+                onBatchLocated()
+                break
+            }
+            offset += 1 + section.items.size
+        }
+    }
+    LaunchedEffect(highlighted) {
+        if (highlighted.isNotEmpty()) {
+            delay(3500)
+            highlighted = emptySet()
+        }
+    }
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val columns = remember(screenWidthDp) {
         when {
@@ -663,6 +693,7 @@ internal fun LightboxScreen(
                                 record = record,
                                 selectionMode = selectionMode,
                                 selected = isSelected,
+                                highlighted = !selectionMode && record.id in highlighted,
                                 onClick = {
                                     if (selectionMode) {
                                         toggleRecordSelection(record.id)
@@ -1334,6 +1365,7 @@ private fun LightboxFrameCard(
     record: CapturedPhotoRecord,
     selectionMode: Boolean = false,
     selected: Boolean = false,
+    highlighted: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -1373,7 +1405,7 @@ private fun LightboxFrameCard(
     val isDeveloping = record.status == DevelopStatus.DEVELOPING
     val isFailed = record.status == DevelopStatus.FAILED
     val borderColor = when {
-        selected -> SpektraBrand.cameraAccentAmber
+        selected || highlighted -> SpektraBrand.cameraAccentAmber
         isDeveloping -> SpektraBrand.cameraAccentAmber.copy(alpha = 0.72f)
         isFailed -> SpektraBrand.lightboxErrorRed.copy(alpha = 0.65f)
         else -> SpektraBrand.lightboxBorder
@@ -1387,6 +1419,7 @@ private fun LightboxFrameCard(
             .background(SpektraBrand.lightboxSurface)
             .border(
                 width = when {
+                    highlighted -> 2.5.dp
                     selected -> 1.5.dp
                     isDeveloping || isFailed -> 1.dp
                     else -> 0.5.dp

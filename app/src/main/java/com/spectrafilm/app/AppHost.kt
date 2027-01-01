@@ -66,12 +66,9 @@ internal class AppHost(
     val settingsVm: SettingsViewModel by vm()
     val updateVm: UpdateViewModel by vm()
 
-    /**
-     * #162 inbound import: the latest unconsumed VIEW/SEND intent. Compose state so the
-     * live editor observes delivery through onNewIntent (singleTask) as well as a cold
-     * start; consumed exactly once by the editor's LaunchedEffect.
-     */
-    val incomingImageIntent: MutableState<Intent?> = mutableStateOf(null)
+    // Retain a completed share until the editor consumes it, even across Activity recreation.
+    val shares: ExternalShareHandler by vm()
+    val incomingImageIntent: MutableState<Intent?> get() = shares.editorIntent
 
     /**
      * #467: a launcher shortcut waiting to be acted on. AppRoot takes LIBRARY (opens the
@@ -79,12 +76,6 @@ internal class AppHost(
      * Set from the launching intent like [incomingImageIntent], never on Activity recreation.
      */
     val launcherShortcut: MutableState<LauncherShortcut?> = mutableStateOf(null)
-
-    /**
-     * Photos shared in several at once (SEND_MULTIPLE), waiting for the Library to import them
-     * into its Imported album. AppRoot opens the Library; the Library takes and clears it.
-     */
-    val incomingShareBatch: MutableState<List<String>?> = mutableStateOf(null)
 
     /**
      * Hardware keyboard shortcuts (DeX, ChromeOS, keyboard covers). Set by the live editor
