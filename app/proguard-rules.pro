@@ -1,6 +1,11 @@
 # Stage 1: shrink only, no renaming (near-zero JNI risk). Obfuscation deferred to Stage 2.
 -dontobfuscate
 
+# RecipeCodec uses explicit wire keys, never field reflection. Pin the two payload models
+# as well so later release renaming settings preserve a directly auditable mapping.
+-keep class com.spectrafilm.app.FilmRecipe { <fields>; }
+-keep class com.spectrafilm.app.CustomPresetLookParams { <fields>; }
+
 # R8 9 (AGP 9.0+) defaults `-processkotlinnullchecks remove_message`, which rewrites every
 # kotlin.jvm.internal.Intrinsics null-check call site and then shrinks the unreferenced
 # checkNotNull* methods out of the APK. The separately compiled release AndroidTest APK

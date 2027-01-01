@@ -150,6 +150,7 @@ internal fun GrainDarkroomEditorBody(
     onSwitchToProMode: () -> Unit,
     onParamsMutated: () -> Unit,
     onInteractingChange: (Boolean) -> Unit,
+    onShareRecipe: (() -> Unit)? = null,
     onShowMessage: (String) -> Unit = {},
     snackbarHost: androidx.compose.material3.SnackbarHostState? = null,
     frameCounterPosition: Int? = null,
@@ -382,6 +383,7 @@ internal fun GrainDarkroomEditorBody(
                             onOpenCrop()
                         },
                         onResetLookDefaults = onResetLookDefaults,
+                        onShareRecipe = onShareRecipe,
                         onSaveAsCustomPreset = { saveCustomPresetOpen = true },
                         onPhotoInfo = onPhotoInfo,
                         onSwitchToProMode = onSwitchToProMode,
@@ -799,6 +801,7 @@ internal fun GrainEditorTopBar(
     onExport: () -> Unit,
     onOpenCrop: () -> Unit,
     onResetLookDefaults: () -> Unit,
+    onShareRecipe: (() -> Unit)? = null,
     onSaveAsCustomPreset: (() -> Unit)? = null,
     onPhotoInfo: (() -> Unit)?,
     onSwitchToProMode: () -> Unit,
@@ -1161,6 +1164,14 @@ internal fun GrainEditorTopBar(
                                 }
                                 if (hasFoldedActions) {
                                     GrainGlassMenuDivider()
+                                }
+                                if (onShareRecipe != null) {
+                                    GrainGlassDropdownMenuItem(
+                                        text = { Text(stringResource(R.string.recipe_share)) },
+                                        leadingIcon = { Icon(SpectraIcons.Share, contentDescription = null) },
+                                        enabled = hasPhoto,
+                                        onClick = { menuOpen = false; onShareRecipe() },
+                                    )
                                 }
                                 if (onSaveAsCustomPreset != null) {
                                     GrainGlassDropdownMenuItem(

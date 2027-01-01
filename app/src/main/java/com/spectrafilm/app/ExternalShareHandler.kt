@@ -15,6 +15,7 @@ import com.spectrafilm.app.camera.DevelopStatus
 import com.spectrafilm.app.lightbox.ExternalImportProgress
 import com.spectrafilm.app.lightbox.ExternalPhotoImporter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -46,6 +47,21 @@ internal class ExternalShareHandler : ViewModel() {
     var pending by mutableStateOf<ImportedBatch?>(null)
         private set
 
+    var offeredRecipe by mutableStateOf<FilmRecipe?>(null)
+        private set
+    private var photoChoice: CompletableDeferred<Boolean>? = null
+
+    fun finishRecipe(editPhoto: Boolean) {
+        photoChoice?.complete(editPhoto)
+    }
+
+    internal suspend fun checkRecipe(app: Context, share: ImageShare, action: String?): FilmRecipe? {
+        if (action != Intent.ACTION_SEND || share.invalid || share.multiple) return null
+        val uri = share.uris.singleOrNull() ?: return null
+        if (uri.authority?.substringAfterLast('@') == SharedSourceCopies.authority(app)) return null
+        return (RecipeQr.scan(app, uri) as? RecipeRead.Valid)?.recipe
+    }
+
     fun take(intent: Intent): ImageShare? {
         if (!accepts(intent.action) || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 ||
             consumed.put(intent, Unit) != null
@@ -60,8 +76,19 @@ internal class ExternalShareHandler : ViewModel() {
             return
         }
         notice = if (share.clipped) R.string.share_limit else null
+        val action = intent.action
         job = viewModelScope.launch {
             try {
+                // Keep the grant and this single-flight job alive across configuration changes.
+                // No photo is copied, indexed or developed until the user chooses the editor.
+                val recipe = checkRecipe(app, share, action)
+                if (recipe != null) {
+                    val choice = CompletableDeferred<Boolean>()
+                    photoChoice = choice
+                    offeredRecipe = recipe
+                    if (!choice.await()) return@launch
+                    offeredRecipe = null
+                }
                 val imported = ExternalPhotoImporter.importShare(app, share) { progress = it }
                 val frames = imported.frames
                 // Wait for the first recipe write before exposing controls. Otherwise a late
@@ -78,6 +105,8 @@ internal class ExternalShareHandler : ViewModel() {
             } catch (_: Exception) {
                 pending = ImportedBatch(emptyList(), share.multiple, true)
             } finally {
+                photoChoice = null
+                offeredRecipe = null
                 progress = null
             }
         }

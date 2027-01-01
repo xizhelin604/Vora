@@ -51,8 +51,8 @@ android {
         applicationId = "com.vora.camera"
         minSdk = 24
         targetSdk = 36
-        versionCode = 19
-        versionName = "1.1.2"
+        versionCode = 20
+        versionName = "1.2.0"
         testInstrumentationRunner = "com.spectrafilm.app.ReleaseCandidateSmokeInstrumentation"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -236,6 +236,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.exifinterface)
+    implementation("com.google.zxing:core:3.5.3")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)

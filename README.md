@@ -8,7 +8,7 @@
 
 安卓胶片相机：按下快门抓 RAW，在本机走完一遍显影，拍完即出片。
 
-[![Download APK](https://img.shields.io/badge/Download_APK-v1.0.0-f2a64a?style=for-the-badge&logo=android&logoColor=1d140a&labelColor=f2a64a&color=1d140a)](https://github.com/xizhelin604/Vora/releases/latest)
+[![Download APK](https://img.shields.io/badge/Download_APK-v1.2.0-f2a64a?style=for-the-badge&logo=android&logoColor=1d140a&labelColor=f2a64a&color=1d140a)](https://github.com/xizhelin604/Vora/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-f2a64a?labelColor=3a3129)](LICENSE)
 
 </div>
@@ -19,9 +19,15 @@
 
 Vora 不是套滤镜的修图工具，而是一台完整的胶片相机。取景时就能看到胶片的色彩走向——60fps GLES 实时 LUT 预览配 2D 氛围盘；按下快门抓 RAW，在本机走完全光谱显影，约 0.87 秒出片。
 
-设备支持 RAW/DNG 时走全显影管线，不支持的机型自动走 JPG 管线，面向所有安卓手机。
+设备支持 RAW/DNG 时走全显影管线，不支持的机型自动走 JPG 管线，当前安装包支持 Android 7.0 及以上的 64 位 ARM 设备（arm64-v8a）。
 
 ![样片墙](docs/assets/wall.jpg)
+
+## v1.2.0 新功能
+
+- **胶片配方**　把喜欢的调色做成配方卡片，或复制配方码。收到卡片后，从相册识别二维码就能导入预设库。
+- **接触印相表**　在观片台选取最多 12 张照片，选择网格、散落或自由排版，用红蜡笔圈出喜欢的画面。
+- **系统相册分享**　选好照片后分享至 Vora，单张进入编辑，多张导入观片台。
 
 ## 核心能力
 

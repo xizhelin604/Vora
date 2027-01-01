@@ -371,6 +371,7 @@ internal data class CustomPreset(
     val look: CustomPresetLookParams,
     /** Optional user-picked accent dot colour; null falls back to base stock colour. */
     val customAccentColorArgb: Long? = null,
+    val recipeAuthor: String = "",
 ) {
     /** Stable pointwise LUT hash used for disk cache validation & self-healing. */
     val pointwiseLutHash: String
@@ -388,6 +389,7 @@ internal data class CustomPreset(
         put("createdAt", createdAt)
         put("updatedAt", updatedAt)
         put("look", look.toJson())
+        if (recipeAuthor.isNotBlank()) put("recipeAuthor", recipeAuthor)
         if (customAccentColorArgb != null) {
             put("accentColorArgb", customAccentColorArgb)
         }
@@ -418,6 +420,7 @@ internal data class CustomPreset(
                 updatedAt = updatedAt,
                 look = CustomPresetLookParams.fromJson(lookObj),
                 customAccentColorArgb = customAccent,
+                recipeAuthor = o.optString("recipeAuthor", "").take(RecipeCodec.MAX_AUTHOR),
             )
         }
     }

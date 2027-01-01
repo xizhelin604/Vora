@@ -1257,9 +1257,21 @@ internal fun EditorScreen(
     // Default to the restrained Grain Darkroom Single-Dial editor; users can still toggle to
     // the full legacy pro toolset from the More menu without losing any upstream capability.
     var proMode by rememberSaveable { mutableStateOf(false) }
+    var sharingRecipe by remember { mutableStateOf<FilmRecipe?>(null) }
     var proSaveCustomPresetOpen by remember { mutableStateOf(false) }
     var darkroomFolderStripOpen by rememberSaveable { mutableStateOf(false) }
     val customPresets by ctx.appContainer.customPresets.presets.collectAsStateWithLifecycle()
+
+    val defaultRecipeName = stringResource(R.string.recipe_default)
+    fun shareCurrentRecipe() {
+        val preset = customPresets.find { it.id == state.customPresetId }
+        sharingRecipe = FilmRecipe(
+            state.customPresetName.ifBlank { defaultRecipeName },
+            CustomPresetRules.inferBaseFilmId(state),
+            CustomPresetLookParams.fromParamsState(state),
+            preset?.recipeAuthor.orEmpty(),
+        )
+    }
 
     val renderPreview: @Composable (
         controlsBottomInset: Dp,
@@ -1571,6 +1583,7 @@ internal fun EditorScreen(
                 onExport = { closeCrop(); requestExport() },
                 exportSaved = exportDone,
                 onShare = { closeCrop(); requestShare() },
+                onShareRecipe = ::shareCurrentRecipe,
                 onSaveAsCustomPreset = { proSaveCustomPresetOpen = true },
                 onSwitchToGrainMode = { proMode = false },
             )
@@ -1578,6 +1591,7 @@ internal fun EditorScreen(
         body = { wide, foldingFeature ->
             if (!proMode) {
                 GrainDarkroomEditorBody(
+                    onShareRecipe = ::shareCurrentRecipe,
                     state = state,
                     filmGroups = filmGroups,
                     printGroups = printGroups,
@@ -1751,6 +1765,10 @@ internal fun EditorScreen(
                         .padding(bottom = 84.dp, start = 16.dp, end = 16.dp),
                     snackbar = { data -> VoraSmokedGlassSnackbar(snackbarData = data) },
                 )
+            }
+
+            sharingRecipe?.let { recipe ->
+                RecipeShareDialog(recipe, preview, sourceUri) { sharingRecipe = null }
             }
 
             if (proSaveCustomPresetOpen) {

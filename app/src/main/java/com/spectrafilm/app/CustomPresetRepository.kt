@@ -159,6 +159,7 @@ internal class CustomPresetRepository(
         allowOverwrite: Boolean = false,
         customAccentColorArgb: Long? = null,
         overwritePresetId: String? = null,
+        recipeAuthor: String? = null,
     ): CustomPresetSaveResult = synchronized(lock) {
         ensureLoadedLocked()
         val validation = CustomPresetRules.validateName(rawName)
@@ -187,6 +188,7 @@ internal class CustomPresetRepository(
                     updatedAt = now,
                     look = look,
                     customAccentColorArgb = customAccentColorArgb ?: existing.customAccentColorArgb,
+                    recipeAuthor = recipeAuthor ?: existing.recipeAuthor,
                 )
                 val next = current.toMutableList().apply { this[targetIdx] = updatedPreset }
                 persistLocked(next)
@@ -210,6 +212,7 @@ internal class CustomPresetRepository(
                 updatedAt = now,
                 look = look,
                 customAccentColorArgb = customAccentColorArgb ?: existing.customAccentColorArgb,
+                recipeAuthor = recipeAuthor ?: existing.recipeAuthor,
             )
             val next = current.toMutableList().apply { this[existingIdx] = updatedPreset }
             persistLocked(next)
@@ -227,11 +230,39 @@ internal class CustomPresetRepository(
             updatedAt = now,
             look = look,
             customAccentColorArgb = customAccentColorArgb,
+            recipeAuthor = recipeAuthor.orEmpty(),
         )
         val next = listOf(created) + current
         persistLocked(next)
         _presets.value = next
         CustomPresetSaveResult.Saved(created, overwritten = false)
+    }
+
+    /** Check the exact conflict the user saw under the same lock as the atomic write. */
+    suspend fun importRecipe(
+        recipe: FilmRecipe,
+        copy: Boolean = false,
+        replace: CustomPreset? = null,
+    ): CustomPresetSaveResult = withContext(ioDispatcher) {
+        synchronized(lock) {
+            ensureLoadedLocked()
+            val existing = findByNameIgnoreCase(recipe.name)
+            if (!copy && existing != null && existing != replace) {
+                return@synchronized CustomPresetSaveResult.NameConflict(existing)
+            }
+            var name = recipe.name
+            if (copy) {
+                var index = 2
+                do {
+                    val suffix = " ($index)"
+                    name = recipe.name.take(CUSTOM_PRESET_NAME_MAX_LEN - suffix.length)
+                        .dropLastWhile { it.isHighSurrogate() || it.isWhitespace() } + suffix
+                    index++
+                } while (findByNameIgnoreCase(name) != null || CustomPresetRules.isReservedBuiltInName(name))
+            }
+            saveOrOverwrite(name, recipe.base, recipe.look, allowOverwrite = replace != null && !copy,
+                recipeAuthor = recipe.author)
+        }
     }
 
     fun rename(id: String, rawNewName: String): CustomPresetRenameResult = synchronized(lock) {

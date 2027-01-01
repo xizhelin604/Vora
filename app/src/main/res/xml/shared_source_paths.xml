@@ -10,4 +10,5 @@
     <files-path name="captured" path="captured/" />
     <!-- Private copies of externally imported photos when a provider refuses persistable grants. -->
     <files-path name="lumi_imported" path="lumi_imported/" />
+    <cache-path name="recipe_cards" path="recipe-cards/" />
 </paths>

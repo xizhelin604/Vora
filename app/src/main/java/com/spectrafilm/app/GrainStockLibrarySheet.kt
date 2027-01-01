@@ -223,6 +223,7 @@ internal fun CameraFilmQuickStrip(
                     )
                 }
 
+                RecipeImportButton()
                 if (onCreateNewPreset != null) {
                     Box(
                         modifier = Modifier
@@ -462,6 +463,7 @@ internal fun GrainStockLibrarySheet(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    item(key = "recipe_import") { RecipeImportButton() }
                     if (onSelectPreset != null) {
                         item(key = "quick_presets_header") {
                             StockGroupHeader(stringResource(R.string.grain_stock_quick_presets_header))

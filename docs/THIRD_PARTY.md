@@ -43,12 +43,12 @@ vendor (Apache-2.0).
 | `docs/images/**` (README screenshots: app UI over a RAW photo) | project; **photo rights not recorded** | unconfirmed | see section 5 |
 | `gradle/wrapper/gradle-wrapper.jar` | Gradle 9.6.1 | Apache-2.0 | `LICENSES/Apache-2.0.txt` |
 
-## 3. Gradle runtime dependencies (release APK): 179 artifacts
+## 3. Gradle runtime dependencies (release APK): 180 artifacts
 
 Direct: androidx core-ktx, lifecycle (runtime-ktx, viewmodel-compose, viewmodel-navigation3),
 activity-compose, datastore-preferences, exifinterface, Compose (BOM 2026.09.00: ui, graphics,
 tooling-preview, material3 1.5.0-rc01), navigation3 (runtime, ui), window (+ window-core),
-material3-adaptive (+ layout), core-splashscreen, profileinstaller, LiteRT 2.3.0, Haze 2.2.0.
+material3-adaptive (+ layout), core-splashscreen, profileinstaller, LiteRT 2.3.0, Haze 2.2.0, ZXing Core 3.5.3.
 Everything else is transitive. Licence column is normalised from the POM text
 ("The Apache Software License, Version 2.0" and variants = Apache-2.0).
 
@@ -180,6 +180,7 @@ Everything else is transitive. Licence column is normalised from the POM text
 | `com.google.guava:guava` | 33.5.0-android | Apache-2.0 | https://github.com/google/guava |
 | `com.google.guava:listenablefuture` | 9999.0-empty-to-avoid-conflict-with-guava | Apache-2.0 | https://github.com/google/guava |
 | `com.google.j2objc:j2objc-annotations` | 3.1 | Apache-2.0 | https://github.com/google/j2objc |
+| `com.google.zxing:core` | 3.5.3 | Apache-2.0 | https://github.com/zxing/zxing |
 | `com.squareup.okio:okio-jvm` | 3.17.0 | Apache-2.0 | https://github.com/square/okio |
 | `com.squareup.okio:okio` | 3.17.0 | Apache-2.0 | https://github.com/square/okio |
 | `dev.chrisbanes.haze:haze-android` | 2.2.0 | Apache-2.0 | https://github.com/chrisbanes/haze |

@@ -811,6 +811,14 @@ internal fun AppRoot(
             },
         )
 
+        shares.offeredRecipe?.let { recipe ->
+            RecipeImportDialog(
+                incoming = recipe,
+                editPhoto = { shares.finishRecipe(editPhoto = true) },
+                dismiss = { shares.finishRecipe(editPhoto = false) },
+            )
+        }
+
         val shareMessages = remember { SnackbarHostState() }
         val notice = shares.notice
         val importing = shares.progress != null

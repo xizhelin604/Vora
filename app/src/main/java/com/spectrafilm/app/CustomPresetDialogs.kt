@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -257,6 +258,11 @@ internal fun ManageCustomPresetDialog(
                             color = SpektraBrand.onCanvas.copy(alpha = 0.62f),
                         )
                         Spacer(Modifier.height(2.dp))
+                        ManageActionRow(
+                            title = stringResource(R.string.recipe_share),
+                            tint = SpektraBrand.cameraAccentAmber,
+                            onClick = { mode = 3 },
+                        )
                         if (onEditRecipe != null) {
                             ManageActionRow(
                                 title = "编辑配方",
@@ -287,6 +293,10 @@ internal fun ManageCustomPresetDialog(
                 },
             )
         }
+        3 -> RecipeShareDialog(
+            initial = FilmRecipe(preset.name, preset.baseFilmId, preset.look, preset.recipeAuthor),
+            dismiss = { mode = 0 },
+        )
         1 -> {
             val validation = remember(renameText) { CustomPresetRules.validateName(renameText) }
             val duplicateOther = remember(renameText, existingPresets, preset.id) {

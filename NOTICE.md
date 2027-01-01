@@ -218,6 +218,7 @@ each licence was read from the artifact's published POM. The Apache-2.0 text is 
 | kotlinx.serialization (core) | 1.7.3 | Apache-2.0 | https://github.com/Kotlin/kotlinx.serialization |
 | kotlinx.atomicfu | 0.28.0 | Apache-2.0 | https://github.com/Kotlin/kotlinx-atomicfu |
 | JetBrains annotations | 23.0.0 | Apache-2.0 | https://github.com/JetBrains/java-annotations |
+| ZXing Core (QR) | 3.5.3 | Apache-2.0 | https://github.com/zxing/zxing |
 | Okio | 3.17.0 | Apache-2.0 | https://github.com/square/okio |
 | Haze / Haze Glass (Chris Banes) | 2.2.0 | Apache-2.0 | https://github.com/chrisbanes/haze |
 | LiteRT (Google AI Edge) | 2.3.0 | Apache-2.0 | https://github.com/google-ai-edge/LiteRT |

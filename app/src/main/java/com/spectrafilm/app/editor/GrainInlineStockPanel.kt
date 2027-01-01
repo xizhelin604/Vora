@@ -68,6 +68,7 @@ import com.spectrafilm.app.GrainHaptics
 import com.spectrafilm.app.GrainLayoutTestTags
 import com.spectrafilm.app.ProvideGrainHudDensity
 import com.spectrafilm.app.R
+import com.spectrafilm.app.RecipeImportButton
 import com.spectrafilm.app.SilverPrint
 import com.spectrafilm.app.SpectraIcons
 import com.spectrafilm.app.SpektraBrand
@@ -385,6 +386,9 @@ private fun QuickPresetCompactGrid(
             )
         }
 
+        item(key = "recipe_import", span = { GridItemSpan(maxLineSpan) }) {
+            RecipeImportButton()
+        }
         if (customPresets.isNotEmpty()) {
             item(
                 key = "inline_custom_presets_header",

@@ -84,6 +84,7 @@ internal fun EditorTopBar(
     /** The last export saved and nothing changed since: the pill shows its check. */
     exportSaved: Boolean,
     onShare: () -> Unit,
+    onShareRecipe: (() -> Unit)? = null,
     onSaveAsCustomPreset: (() -> Unit)? = null,
     onSwitchToGrainMode: (() -> Unit)? = null,
 ) {
@@ -272,6 +273,14 @@ internal fun EditorTopBar(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
                 ) {
+                    if (onShareRecipe != null) {
+                        GrainGlassDropdownMenuItem(
+                            text = { Text(stringResource(R.string.recipe_share)) },
+                            leadingIcon = { Icon(SpectraIcons.Share, contentDescription = null) },
+                            enabled = hasPhoto,
+                            onClick = { menuOpen = false; onShareRecipe() },
+                        )
+                    }
                     if (onSaveAsCustomPreset != null) {
                         GrainGlassDropdownMenuItem(
                             text = { Text("存为自定义预设") },
